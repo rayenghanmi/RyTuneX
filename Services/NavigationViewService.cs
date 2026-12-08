@@ -58,7 +58,7 @@ public class NavigationViewService : INavigationViewService
         {
             sender.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
-                _navigationService.NavigateTo(typeof(RyTuneX.Views.SettingsPage).FullName!, null, false);
+                _navigationService.NavigateTo(typeof(RyTuneX.Views.SettingsPage).FullName!, null, true);
             });
         }
         else
@@ -69,7 +69,7 @@ public class NavigationViewService : INavigationViewService
             {
                 sender.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
-                    _navigationService.NavigateTo(pageKey, null, false);
+                    _navigationService.NavigateTo(pageKey, null, true);
                 });
             }
         }

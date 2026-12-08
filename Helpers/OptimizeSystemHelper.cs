@@ -3073,6 +3073,128 @@ public static partial class OptimizeSystemHelper
     {
         await OptimizationOptions.StartInCmd("reg delete \"HKCR\\*\\shell\\CopyFilePath\" /f").ConfigureAwait(false);
     }
+
+    public static async Task DisableNetworkThrottling()
+    {
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\" /v NetworkThrottlingIndex /t REG_DWORD /d 0xffffffff /f").ConfigureAwait(false);
+    }
+
+    public static async Task EnableNetworkThrottling()
+    {
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\Multimedia\\SystemProfile\" /v NetworkThrottlingIndex /t REG_DWORD /d 10 /f").ConfigureAwait(false);
+    }
+
+    public static async Task DisableNagle()
+    {
+        await RunEncodedPowerShell("""
+            $interfaces = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces'
+            Get-ChildItem -Path $interfaces -ErrorAction SilentlyContinue | ForEach-Object {
+                New-ItemProperty -Path $_.PSPath -Name 'TcpAckFrequency' -Value 1 -PropertyType DWord -Force | Out-Null
+                New-ItemProperty -Path $_.PSPath -Name 'TCPNoDelay' -Value 1 -PropertyType DWord -Force | Out-Null
+            }
+            """).ConfigureAwait(false);
+    }
+
+    public static async Task EnableNagle()
+    {
+        await RunEncodedPowerShell("""
+            $interfaces = 'HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces'
+            Get-ChildItem -Path $interfaces -ErrorAction SilentlyContinue | ForEach-Object {
+                Remove-ItemProperty -Path $_.PSPath -Name 'TcpAckFrequency' -ErrorAction SilentlyContinue
+                Remove-ItemProperty -Path $_.PSPath -Name 'TCPNoDelay' -ErrorAction SilentlyContinue
+            }
+            """).ConfigureAwait(false);
+    }
+
+    public static async Task EnableRSS()
+    {
+        await OptimizationOptions.StartInCmd("netsh int tcp set global rss=enabled").ConfigureAwait(false);
+    }
+
+    public static async Task DisableRSS()
+    {
+        await OptimizationOptions.StartInCmd("netsh int tcp set global rss=disabled").ConfigureAwait(false);
+    }
+
+    public static async Task EnableECN()
+    {
+        await OptimizationOptions.StartInCmd("netsh int tcp set global ecncapability=enabled").ConfigureAwait(false);
+    }
+
+    public static async Task DisableECN()
+    {
+        await OptimizationOptions.StartInCmd("netsh int tcp set global ecncapability=disabled").ConfigureAwait(false);
+    }
+
+    public static async Task EnableCTCP()
+    {
+        string[] templates = { "internet", "internetcustom" };
+        foreach (var template in templates)
+        {
+            await OptimizationOptions.StartInCmd($"netsh int tcp set supplemental template={template} congestionprovider=ctcp").ConfigureAwait(false);
+        }
+    }
+
+    public static async Task DisableCTCP()
+    {
+        string[] templates = { "internet", "internetcustom" };
+        foreach (var template in templates)
+        {
+            await OptimizationOptions.StartInCmd($"netsh int tcp set supplemental template={template} congestionprovider=default").ConfigureAwait(false);
+        }
+    }
+
+    public static async Task DisableIPv6()
+    {
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\" /v DisabledComponents /t REG_DWORD /d 255 /f").ConfigureAwait(false);
+    }
+
+    public static async Task EnableIPv6()
+    {
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip6\\Parameters\" /v DisabledComponents /t REG_DWORD /d 0 /f").ConfigureAwait(false);
+    }
+
+    public static async Task DisableP2PDelivery()
+    {
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization\" /v DODownloadMode /t REG_DWORD /d 0 /f").ConfigureAwait(false);
+    }
+
+    public static async Task EnableP2PDelivery()
+    {
+        await OptimizationOptions.StartInCmd("reg delete \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization\" /v DODownloadMode /f").ConfigureAwait(false);
+    }
+
+    public static async Task DisableHotspot20()
+    {
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SOFTWARE\\Microsoft\\WlanSvc\\AnqpCache\" /v OsuRegistrationStatus /t REG_DWORD /d 0 /f").ConfigureAwait(false);
+        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SOFTWARE\\Microsoft\\WcmSvc\\wifinetworkmanager\\config\" /v AutoConnectAllowedOEM /t REG_DWORD /d 0 /f").ConfigureAwait(false);
+    }
+
+    public static async Task EnableHotspot20()
+    {
+        await OptimizationOptions.StartInCmd("reg delete \"HKLM\\SOFTWARE\\Microsoft\\WlanSvc\\AnqpCache\" /v OsuRegistrationStatus /f").ConfigureAwait(false);
+        await OptimizationOptions.StartInCmd("reg delete \"HKLM\\SOFTWARE\\Microsoft\\WcmSvc\\wifinetworkmanager\\config\" /v AutoConnectAllowedOEM /f").ConfigureAwait(false);
+    }
+
+    public static async Task DisableNetBIOS()
+    {
+        await RunEncodedPowerShell("""
+            $interfaces = 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces'
+            Get-ChildItem -Path $interfaces -ErrorAction SilentlyContinue | ForEach-Object {
+                New-ItemProperty -Path $_.PSPath -Name 'NetbiosOptions' -Value 2 -PropertyType DWord -Force | Out-Null
+            }
+            """).ConfigureAwait(false);
+    }
+
+    public static async Task EnableNetBIOS()
+    {
+        await RunEncodedPowerShell("""
+            $interfaces = 'HKLM:\SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces'
+            Get-ChildItem -Path $interfaces -ErrorAction SilentlyContinue | ForEach-Object {
+                New-ItemProperty -Path $_.PSPath -Name 'NetbiosOptions' -Value 0 -PropertyType DWord -Force | Out-Null
+            }
+            """).ConfigureAwait(false);
+    }
 }
 
 public static class MemoryHelper
@@ -3093,6 +3215,47 @@ public static class MemoryHelper
 
     [DllImport("kernel32.dll", CharSet = CharSet.Auto, SetLastError = true)]
     public static extern bool GlobalMemoryStatusEx([In, Out] MEMORYSTATUSEX lpBuffer);
+
+    [DllImport("psapi.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EmptyWorkingSet(IntPtr hProcess);
+
+    private static readonly object TrimLock = new();
+    private static DateTime _lastTrim = DateTime.MinValue;
+
+    /// <summary>
+    /// Performs a non-blocking generation 2 garbage collection and requests the Windows memory manager
+    /// to trim unreferenced physical working set pages.
+    /// Rate-limited to prevent thrashing during fast navigation.
+    /// </summary>
+    public static void TrimWorkingSet(bool force = false)
+    {
+        _ = Task.Run(() =>
+        {
+            lock (TrimLock)
+            {
+                var now = DateTime.UtcNow;
+                if (!force && (now - _lastTrim).TotalSeconds < 2)
+                {
+                    return;
+                }
+                _lastTrim = now;
+
+                try
+                {
+                    GC.Collect(2, GCCollectionMode.Optimized, false, false);
+                    GC.WaitForPendingFinalizers();
+
+                    using var currentProcess = System.Diagnostics.Process.GetCurrentProcess();
+                    EmptyWorkingSet(currentProcess.Handle);
+                }
+                catch (Exception ex)
+                {
+                    _ = LogHelper.LogWarning($"[MemoryHelper] Working set trim notice: {ex.Message}");
+                }
+            }
+        });
+    }
 
     public static ulong GetTotalPhysicalMemory()
     {

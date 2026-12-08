@@ -1582,6 +1582,51 @@ internal partial class OptimizationOptions
                 else await OptimizeSystemHelper.RemoveCopyFilePath().ConfigureAwait(false);
                 break;
 
+            case "NetworkThrottling":
+                if (isOn) await OptimizeSystemHelper.DisableNetworkThrottling().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableNetworkThrottling().ConfigureAwait(false);
+                break;
+
+            case "Nagle":
+                if (isOn) await OptimizeSystemHelper.DisableNagle().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableNagle().ConfigureAwait(false);
+                break;
+
+            case "RSS":
+                if (isOn) await OptimizeSystemHelper.EnableRSS().ConfigureAwait(false);
+                else await OptimizeSystemHelper.DisableRSS().ConfigureAwait(false);
+                break;
+
+            case "ECN":
+                if (isOn) await OptimizeSystemHelper.EnableECN().ConfigureAwait(false);
+                else await OptimizeSystemHelper.DisableECN().ConfigureAwait(false);
+                break;
+
+            case "Congestion":
+                if (isOn) await OptimizeSystemHelper.EnableCTCP().ConfigureAwait(false);
+                else await OptimizeSystemHelper.DisableCTCP().ConfigureAwait(false);
+                break;
+
+            case "IPv6":
+                if (isOn) await OptimizeSystemHelper.DisableIPv6().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableIPv6().ConfigureAwait(false);
+                break;
+
+            case "P2PDelivery":
+                if (isOn) await OptimizeSystemHelper.DisableP2PDelivery().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableP2PDelivery().ConfigureAwait(false);
+                break;
+
+            case "Hotspot20":
+                if (isOn) await OptimizeSystemHelper.DisableHotspot20().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableHotspot20().ConfigureAwait(false);
+                break;
+
+            case "NetBIOS":
+                if (isOn) await OptimizeSystemHelper.DisableNetBIOS().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableNetBIOS().ConfigureAwait(false);
+                break;
+
             default:
                 _ = LogHelper.Log($"Unhandled toggle tag queued: {tag}");
                 break;

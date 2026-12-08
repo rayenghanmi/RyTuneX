@@ -117,9 +117,9 @@ public class NavigationService : INavigationService
                 frame.BackStack.Clear();
                 frame.Tag = false;
             }
-            else if (frame.BackStack.Count > 20)
+            else if (frame.BackStack.Count > 3)
             {
-                while (frame.BackStack.Count > 10)
+                while (frame.BackStack.Count > 2)
                 {
                     frame.BackStack.RemoveAt(0);
                 }
@@ -131,6 +131,13 @@ public class NavigationService : INavigationService
             }
 
             Navigated?.Invoke(sender, e);
+
+            // Schedule deferred memory trim after navigation transition finishes
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(1500).ConfigureAwait(false);
+                MemoryHelper.TrimWorkingSet();
+            });
         }
     }
 }

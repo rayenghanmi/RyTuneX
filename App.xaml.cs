@@ -275,6 +275,8 @@ public partial class App : Application
                     }
 
                     StartSystemStateSync();
+                    await Task.Delay(2000).ConfigureAwait(false);
+                    MemoryHelper.TrimWorkingSet();
                 }
                 catch (Exception ex)
                 {

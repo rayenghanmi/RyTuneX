@@ -177,72 +177,63 @@
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xEC4A;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="NetworkThrottlingToggle"
-                                  Toggled="NetworkThrottlingToggle_Toggled"/>
+                    <ToggleSwitch x:Name="NetworkThrottlingToggle" Tag="NetworkThrottling"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_DisableNagle">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE8E9;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="NagleToggle"
-                                  Toggled="NagleToggle_Toggled"/>
+                    <ToggleSwitch x:Name="NagleToggle" Tag="Nagle"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_EnableRSS">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE9D9;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="RSSToggle"
-                                  Toggled="RSSToggle_Toggled"/>
+                    <ToggleSwitch x:Name="RSSToggle" Tag="RSS"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_EnableECN">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE9E9;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="ECNToggle"
-                                  Toggled="ECNToggle_Toggled"/>
+                    <ToggleSwitch x:Name="ECNToggle" Tag="ECN"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_EnableCTCP">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xECAD;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="CongestionToggle"
-                                  Toggled="CongestionToggle_Toggled"/>
+                    <ToggleSwitch x:Name="CongestionToggle" Tag="Congestion"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_DisableIPv6">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE703;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="IPv6Toggle"
-                                  Toggled="IPv6Toggle_Toggled"/>
+                    <ToggleSwitch x:Name="IPv6Toggle" Tag="IPv6"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_DisableP2PDelivery">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE895;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="P2PDeliveryToggle"
-                                  Toggled="P2PDeliveryToggle_Toggled"/>
+                    <ToggleSwitch x:Name="P2PDeliveryToggle" Tag="P2PDelivery"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_DisableHotspot20">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE701;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="Hotspot20Toggle"
-                                  Toggled="Hotspot20Toggle_Toggled"/>
+                    <ToggleSwitch x:Name="Hotspot20Toggle" Tag="Hotspot20"/>
                 </controls:SettingsCard>
 
                 <controls:SettingsCard x:Uid="Network_DisableNetBIOS">
                     <controls:SettingsCard.HeaderIcon>
                         <FontIcon Glyph="&#xE968;"/>
                     </controls:SettingsCard.HeaderIcon>
-                    <ToggleSwitch x:Name="NetBIOSToggle"
-                                  Toggled="NetBIOSToggle_Toggled"/>
+                    <ToggleSwitch x:Name="NetBIOSToggle" Tag="NetBIOS"/>
                 </controls:SettingsCard>
 
             </StackPanel>

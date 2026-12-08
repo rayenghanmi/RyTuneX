@@ -32,7 +32,7 @@ public sealed partial class ShellPage : Page
 
         Current = this;
         LogHelper.Log("Initializing ShellPage");
-        NavigationFrame.CacheSize = 20;
+        NavigationFrame.CacheSize = 2;
         ViewModel.NavigationService.Frame = NavigationFrame;
         ViewModel.NavigationViewService.Initialize(NavigationViewControl);
         App.MainWindow.ExtendsContentIntoTitleBar = true;

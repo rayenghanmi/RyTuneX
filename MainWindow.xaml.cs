@@ -44,6 +44,24 @@ public sealed partial class MainWindow : WindowEx
         }
 
         this.AppWindow.Closing += MainWindow_Closing;
+        this.AppWindow.Changed += (s, args) =>
+        {
+            if (args.DidPresenterChange || args.DidSizeChange)
+            {
+                if (AppWindow.Presenter is Microsoft.UI.Windowing.OverlappedPresenter op &&
+                    op.State == Microsoft.UI.Windowing.OverlappedPresenterState.Minimized)
+                {
+                    MemoryHelper.TrimWorkingSet(force: true);
+                }
+            }
+        };
+        this.Activated += (s, args) =>
+        {
+            if (args.WindowActivationState == WindowActivationState.Deactivated)
+            {
+                MemoryHelper.TrimWorkingSet();
+            }
+        };
     }
 
     private async void MainWindow_Closing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs e)
