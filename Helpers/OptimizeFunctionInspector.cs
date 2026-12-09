@@ -680,6 +680,8 @@ public static class OptimizeFunctionInspector
             tag.Equals("SmartScreen", StringComparison.OrdinalIgnoreCase) ||
             tag.Equals("SystemRestore", StringComparison.OrdinalIgnoreCase) ||
             tag.Equals("PrintService", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("TelemetryServices", StringComparison.OrdinalIgnoreCase) ||
+            tag.Equals("CompatibilityAssistant", StringComparison.OrdinalIgnoreCase) ||
             lower.Contains("smartscreen") ||
             lower.Contains("virtualization-based security") ||
             (tag.Equals("PrintService", StringComparison.OrdinalIgnoreCase) && lower.Contains("spooler")))
@@ -747,7 +749,7 @@ public static class OptimizeFunctionInspector
             bool isRecommendedModerate = tag switch
             {
                 "PowerThrottling" or "GpuDriverTweaks" or "SysMain" or "Hibernation" or
-                "UsbPowerSaving" or "CompatibilityAssistant" or "GameBar" or "SMBv1" => true,
+                "UsbPowerSaving" or "GameBar" or "SMBv1" => true,
                 _ => false
             };
 
@@ -770,7 +772,7 @@ public static class OptimizeFunctionInspector
         // Safe items
         var safeWeight = tag switch
         {
-            "TelemetryServices" or "WindowsAI" or "WindowsRecall" or "SystemProfile" => 10,
+            "WindowsAI" or "WindowsRecall" or "SystemProfile" => 10,
             "BackgroundApps" or "CoPilotAI" or "GamingMode" or "PrioritizeForegroundApplications" => 9,
             "AdvertisingID" or "TextInputDataCollection" or "ClassicContextMenu" or "EndTask" => 8,
             "MenuShowDelay" or "KeyboardLatency" or "MouseHoverTime" or "MouseAcceleration" or "LowDiskSpaceChecks" => 7,

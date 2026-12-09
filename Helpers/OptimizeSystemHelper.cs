@@ -5,6 +5,25 @@ namespace RyTuneX.Helpers;
 
 public static partial class OptimizeSystemHelper
 {
+    internal const string CompatibilityAssistantServiceName = "PcaSvc";
+
+    internal static readonly string[] TelemetryServiceNames =
+    {
+        "DiagTrack",
+        "diagnosticshub.standardcollector.service",
+        "dmwappushservice",
+        "DcpSvc",
+        "WdiServiceHost",
+        "WdiSystemHost",
+        "TrkWks",
+        "MapsBroker",
+        "whesvc",
+        "WebThreatDefenseSvc",
+        "webthreatdefusersvc",
+        "AppInventory",
+        "InventorySvc"
+    };
+
     // Tries to change a service status using sc, falls back to registry edit if access denied.
     public static async Task SetServiceStatusAsync(string serviceName, int startValue)
     {
@@ -672,23 +691,7 @@ public static partial class OptimizeSystemHelper
         await OptimizationOptions.StartInCmd("sc stop WdiServiceHost").ConfigureAwait(false);
         await OptimizationOptions.StartInCmd("sc stop WdiSystemHost").ConfigureAwait(false);
 
-        string[] services = {
-        "DiagTrack",
-        "diagnosticshub.standardcollector.service",
-        "dmwappushservice",
-        "DcpSvc",
-        "WdiServiceHost",
-        "WdiSystemHost",
-        "TrkWks",
-        "MapsBroker",
-        "whesvc",
-        "WebThreatDefenseSvc",
-        "webthreatdefusersvc",
-        "AppInventory",
-        "InventorySvc"
-        };
-
-        foreach (var svc in services)
+        foreach (var svc in TelemetryServiceNames)
         {
             await SetServiceStatusAsync(svc, 4).ConfigureAwait(false);
         }
@@ -817,23 +820,7 @@ public static partial class OptimizeSystemHelper
 
     public static async Task EnableTelemetryServices()
     {
-        string[] services = {
-        "DiagTrack",
-        "diagnosticshub.standardcollector.service",
-        "dmwappushservice",
-        "DcpSvc",
-        "WdiServiceHost",
-        "WdiSystemHost",
-        "TrkWks",
-        "MapsBroker",
-        "whesvc",
-        "WebThreatDefenseSvc",
-        "webthreatdefusersvc",
-        "AppInventory",
-        "InventorySvc"
-        };
-
-        foreach (var svc in services)
+        foreach (var svc in TelemetryServiceNames)
         {
             await OptimizationOptions.StartInCmd($"reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\{svc}\" /v Start /t REG_DWORD /d 2 /f").ConfigureAwait(false);
             await OptimizationOptions.StartInCmd($"sc start {svc}").ConfigureAwait(false);
@@ -982,7 +969,7 @@ public static partial class OptimizeSystemHelper
 
     public static async Task EnableCompatibilityAssistant()
     {
-        await SetServiceStatusAsync("PcaSvc", 2).ConfigureAwait(false);
+        await SetServiceStatusAsync(CompatibilityAssistantServiceName, 2).ConfigureAwait(false);
 
         // Remove AppCompat policy overrides
         await OptimizationOptions.StartInCmd("reg delete \"HKLM\\Software\\Policies\\Microsoft\\Windows\\AppCompat\" /v DisableEngine /f").ConfigureAwait(false);
@@ -998,8 +985,8 @@ public static partial class OptimizeSystemHelper
 
     public static async Task DisableCompatibilityAssistant()
     {
-        await OptimizationOptions.StartInCmd("sc stop PcaSvc").ConfigureAwait(false);
-        await OptimizationOptions.StartInCmd("reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\PcaSvc\" /v Start /t REG_DWORD /d 4 /f").ConfigureAwait(false);
+        await OptimizationOptions.StartInCmd($"sc stop {CompatibilityAssistantServiceName}").ConfigureAwait(false);
+        await OptimizationOptions.StartInCmd($"reg add \"HKLM\\SYSTEM\\CurrentControlSet\\Services\\{CompatibilityAssistantServiceName}\" /v Start /t REG_DWORD /d 4 /f").ConfigureAwait(false);
 
         // AppCompat policies: disable engine, telemetry, PCA, steps recorder, inventory
         await OptimizationOptions.StartInCmd("reg add \"HKLM\\Software\\Policies\\Microsoft\\Windows\\AppCompat\" /v DisableEngine /t REG_DWORD /d 1 /f").ConfigureAwait(false);

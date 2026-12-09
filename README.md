@@ -67,10 +67,10 @@ Get the most out of RyTuneX by connecting with fellow users and sharing your exp
 
 ## About
 
-RyTuneX is a comprehensive system optimization tool designed to **enhance** the **performance**, **privacy**, and **usability** of Windows systems. Built with the **WinUI 3** framework and leveraging **.NET 8**, RyTuneX provides a modern and responsive user experience. It is crafted specifically for **Windows 10 (20H1 and up)** and **Windows 11**. whether you're **a gamer** or **an advanced user**, RyTuneX allows you to remove **pre-installed apps**, manage **system settings**, and optimize **performance**.
+RyTuneX is a comprehensive system optimization tool designed to **enhance** the **performance**, **privacy**, and **usability** of Windows systems. Built with the **WinUI 3** framework and **.NET 10**, RyTuneX provides a modern and responsive user experience. It supports **Windows 10 version 2004 (build 19041) and later** and **Windows 11**. Whether you're **a gamer** or **an advanced user**, RyTuneX allows you to remove **pre-installed apps**, manage **system settings**, and optimize **performance**.
 
 <div align="center" style="margin: 20px 0;">
-  <img src="https://img.shields.io/badge/.NET8-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET Badge" />
+  <img src="https://img.shields.io/badge/.NET10-512BD4?style=for-the-badge&logo=dotnet&logoColor=white" alt=".NET Badge" />
   <img src="https://img.shields.io/badge/Windows_10-0078d7?style=for-the-badge&logo=windows-10&logoColor=white" alt="Windows 10 Badge" />
   <img src="https://img.shields.io/badge/Windows_11-0078d4?style=for-the-badge&logo=windows-11&logoColor=white" alt="Windows 11 Badge" />
 </div>
@@ -85,7 +85,7 @@ RyTuneX is a comprehensive system optimization tool designed to **enhance** the 
 
 - **Modern Design**: Enjoy a sleek and intuitive interface powered by WinUI 3. The application boasts a modern design that is both user-friendly and visually appealing, making system optimization tasks straightforward. The interface is designed to be clean and easy to navigate, allowing users to quickly access the features they need.
 
-- **Cross-Compatible**: RyTuneX is compatible with both **Windows 10 (20H1 and up)** and **Windows 11**, ensuring seamless performance optimization across different Windows versions. The app delivers a consistent experience, allowing users to fully benefit from its features regardless of their operating system version.
+- **Cross-Compatible**: RyTuneX supports **Windows 10 version 2004 (build 19041) and later** and **Windows 11**, providing a consistent experience across supported Windows versions.
 
 ### UI Preview
 
@@ -102,6 +102,8 @@ RyTuneX is a comprehensive system optimization tool designed to **enhance** the 
 
 > [!WARNING]  
 > Always create a restore point before applying any optimizations.
+
+The Telemetry Services and Compatibility Assistant changes are marked **Caution** and excluded from the Recommended and Safe presets. Review their individual effects before applying them; some Windows features and applications depend on these services.
 
 #### System Optimizations
 To optimize your system, go to the **Optimize** tab and toggle the available options based on your needs. Changes will take effect after a system restart.
@@ -151,7 +153,7 @@ Check out the [contribution guide](https://github.com/rayenghanmi/RyTuneX/blob/m
 
 If you're interested in contributing translations, please follow these steps:
 
-1. **Clone the File**: Clone the [Resources.resw](../testing/Strings/en-us/Resources.resw) file.
+1. **Clone the File**: Use `Strings/en-us/Resources.resw` as the source file.
 2. **Translate the File**: Translate its contents into your desired language.
 3. **Save and Structure**: Save the translated file as `Resources.resw` inside a new folder named with your language code (e.g., `fr-fr` for French).
 4. **Create a Pull Request**: Submit a pull request to the `testing` branch, ensuring the new `resw` file is included in the correct language folder within the `Strings` directory.

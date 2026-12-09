@@ -2,6 +2,17 @@
 
 All notable changes to this branch will be documented in this file.
 
+## 1.8.1 - Unreleased
+
+### Fixes
+
+- Classified Telemetry Services and Compatibility Assistant changes as `Caution` and excluded them from automatic presets.
+- Captured and restored the original startup and running states of affected services when toggles are reversed or rolled back.
+
+### Changes
+
+- Updated the README to match the .NET 10 and Windows minimum versions and corrected the translation source-file guidance.
+
 ## 1.8.0 - Released
 
 ### Added

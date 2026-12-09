@@ -792,6 +792,7 @@ internal partial class OptimizationOptions
                         if (savedState is int state && state == 1)
                         {
                             await ExecuteToggleActionAsync(valueName, false, CancellationToken.None).ConfigureAwait(false);
+                            await ItemRollbackService.RestoreServiceStatesAsync(valueName).ConfigureAwait(false);
                         }
                     }
                     catch (Exception itemEx)
@@ -920,6 +921,24 @@ internal partial class OptimizationOptions
     {
         if (toggleSwitch == null || toggleSwitch.Tag == null) return;
 
+        var tag = toggleSwitch.Tag.ToString();
+        if (string.IsNullOrWhiteSpace(tag)) return;
+
+        var isOn = toggleSwitch.IsOn;
+
+        if (isOn)
+        {
+            var technicalDetails = IntelligentOptimizationEngine.GetItemByTag(tag)?.TechnicalDetails ?? string.Empty;
+            var backupSaved = ItemRollbackService.SavePreApplyBackup(tag, false, technicalDetails);
+            if (!backupSaved && ItemRollbackService.RequiresServiceSnapshot(tag))
+            {
+                _ = LogHelper.LogError($"The service rollback snapshot for '{tag}' could not be saved; the optimization was not applied.");
+                IntelligentOptimizationEngine.SetCachedState(tag, false);
+                IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, false);
+                return;
+            }
+        }
+
         // Save the state to RyTuneX registry first (64-bit registry with 32-bit app)
         try
         {
@@ -936,10 +955,14 @@ internal partial class OptimizationOptions
         }
 
         // Enqueue the work so operations are serialized
-        var tag = toggleSwitch.Tag.ToString();
-        var isOn = toggleSwitch.IsOn;
-
-        _toggleQueue.Enqueue(ct => ExecuteToggleActionAsync(tag, isOn, ct));
+        _toggleQueue.Enqueue(async ct =>
+        {
+            await ExecuteToggleActionAsync(tag, isOn, ct).ConfigureAwait(false);
+            if (!isOn)
+            {
+                await ItemRollbackService.RestoreServiceStatesAsync(tag).ConfigureAwait(false);
+            }
+        });
 
         // Try to process the queue (fire-and-forget safe runner)
         _ = Task.Run(() => ProcessToggleQueueAsync(_toggleCts.Token));

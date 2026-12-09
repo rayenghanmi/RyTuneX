@@ -1,11 +1,18 @@
 ﻿using Microsoft.Win32;
+using RyTuneX.Core.Serialization;
 using RyTuneX.Helpers;
+using System.ServiceProcess;
+using System.Text.Json;
 
 namespace RyTuneX.Services;
 
 public static class ItemRollbackService
 {
     private const string BackupRegistryBaseKey = @"SOFTWARE\RyTuneX\ItemBackups";
+    private const string ServiceStateValueName = "ServiceStateSnapshot";
+    private static readonly TimeSpan ServiceStatusTimeout = TimeSpan.FromSeconds(15);
+
+    public sealed record ServiceStateSnapshot(int? StartValue, ServiceControllerStatus? Status);
 
     private static RegistryKey GetBaseKey(bool writable = false)
     {
@@ -35,37 +42,186 @@ public static class ItemRollbackService
 
     // Saves a pre-apply snapshot of an item's state before applying an optimization
     // Only saves if a snapshot does not already exist (to preserve true initial state)
-    public static void SavePreApplyBackup(string tag, bool currentState, string technicalDetails)
+    public static bool RequiresServiceSnapshot(string tag) => GetServiceNames(tag).Length > 0;
+
+    public static bool SavePreApplyBackup(string tag, bool currentState, string technicalDetails)
     {
-        if (string.IsNullOrWhiteSpace(tag)) return;
+        if (string.IsNullOrWhiteSpace(tag)) return false;
 
         try
         {
             using var baseKey = GetBaseKey(writable: true);
-            if (baseKey == null) return;
+            if (baseKey == null) return false;
 
-            // If backup already exists, preserve the initial snapshot
-            var existing = baseKey.OpenSubKey(tag);
+            // Preserve the initial state, but upgrade older service backups that lack a service snapshot.
+            using var existing = baseKey.OpenSubKey(tag, writable: true);
             if (existing != null)
             {
-                existing.Dispose();
-                return;
+                if (RequiresServiceSnapshot(tag) && existing.GetValue(ServiceStateValueName) is not string)
+                {
+                    existing.SetValue(ServiceStateValueName, SerializeServiceStates(tag), RegistryValueKind.String);
+                }
+
+                return !RequiresServiceSnapshot(tag) || existing.GetValue(ServiceStateValueName) is string;
             }
 
             using var itemKey = baseKey.CreateSubKey(tag);
             if (itemKey != null)
             {
+                var serviceStates = RequiresServiceSnapshot(tag)
+                    ? SerializeServiceStates(tag)
+                    : null;
                 itemKey.SetValue("PreApplyState", currentState ? 1 : 0, RegistryValueKind.DWord);
                 itemKey.SetValue("BackupTimestamp", DateTime.UtcNow.ToString("o"), RegistryValueKind.String);
                 itemKey.SetValue("TechnicalDetails", technicalDetails ?? string.Empty, RegistryValueKind.String);
+                if (serviceStates != null)
+                {
+                    itemKey.SetValue(ServiceStateValueName, serviceStates, RegistryValueKind.String);
+                }
                 InvalidateRollbackCache();
                 _ = LogHelper.Log($"[ItemRollbackService] Created rollback point for '{tag}' (PreApplyState={currentState})");
+                return true;
             }
+
+            return false;
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"[ItemRollbackService] Failed to save rollback backup for {tag}: {ex.Message}");
+            return false;
         }
+    }
+
+    private static string[] GetServiceNames(string tag) => tag switch
+    {
+        "TelemetryServices" => OptimizeSystemHelper.TelemetryServiceNames,
+        "CompatibilityAssistant" => [OptimizeSystemHelper.CompatibilityAssistantServiceName],
+        _ => []
+    };
+
+    private static Dictionary<string, ServiceStateSnapshot> CaptureServiceStates(string tag)
+    {
+        var snapshots = new Dictionary<string, ServiceStateSnapshot>(StringComparer.OrdinalIgnoreCase);
+        var registryView = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+            ? RegistryView.Registry64
+            : RegistryView.Default;
+
+        using var machineKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, registryView);
+        foreach (var serviceName in GetServiceNames(tag))
+        {
+            using var serviceKey = machineKey.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{serviceName}");
+            int? startValue = serviceKey?.GetValue("Start") is int value ? value : null;
+            ServiceControllerStatus? status = null;
+
+            if (serviceKey != null)
+            {
+                try
+                {
+                    using var controller = new ServiceController(serviceName);
+                    status = controller.Status;
+                }
+                catch (InvalidOperationException)
+                {
+                    // A service registry entry can remain after the service itself is removed.
+                }
+            }
+
+            snapshots[serviceName] = new ServiceStateSnapshot(startValue, status);
+        }
+
+        return snapshots;
+    }
+
+    private static string SerializeServiceStates(string tag) =>
+        JsonSerializer.Serialize(
+            CaptureServiceStates(tag),
+            typeof(Dictionary<string, ServiceStateSnapshot>),
+            RyTuneXJsonContext.Default);
+
+    public static async Task RestoreServiceStatesAsync(string tag)
+    {
+        var serviceNames = GetServiceNames(tag);
+        if (serviceNames.Length == 0)
+        {
+            return;
+        }
+
+        string? serializedSnapshot;
+        using (var backupKey = GetBaseKey(writable: false)?.OpenSubKey(tag))
+        {
+            serializedSnapshot = backupKey?.GetValue(ServiceStateValueName) as string;
+        }
+
+        if (serializedSnapshot == null)
+        {
+            _ = LogHelper.LogWarning($"[ItemRollbackService] No original service snapshot exists for '{tag}'. The standard inverse action was used.");
+            return;
+        }
+
+        var snapshots = JsonSerializer.Deserialize(
+            serializedSnapshot,
+            typeof(Dictionary<string, ServiceStateSnapshot>),
+            RyTuneXJsonContext.Default) as Dictionary<string, ServiceStateSnapshot>
+            ?? throw new InvalidDataException($"The service rollback snapshot for '{tag}' is invalid.");
+        var registryView = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+            ? RegistryView.Registry64
+            : RegistryView.Default;
+
+        using (var machineKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, registryView))
+        {
+            foreach (var serviceName in serviceNames)
+            {
+                if (!snapshots.TryGetValue(serviceName, out var snapshot))
+                {
+                    throw new InvalidDataException($"The service rollback snapshot for '{tag}' is missing '{serviceName}'.");
+                }
+
+                using var serviceKey = machineKey.OpenSubKey($@"SYSTEM\CurrentControlSet\Services\{serviceName}", writable: true);
+                if (serviceKey == null)
+                {
+                    continue;
+                }
+
+                if (snapshot.StartValue is int startValue)
+                {
+                    serviceKey.SetValue("Start", startValue, RegistryValueKind.DWord);
+                }
+                else
+                {
+                    serviceKey.DeleteValue("Start", throwOnMissingValue: false);
+                }
+            }
+        }
+
+        await Task.Run(() =>
+        {
+            foreach (var serviceName in serviceNames)
+            {
+                var snapshot = snapshots[serviceName];
+                if (snapshot.Status is not (ServiceControllerStatus.Running or ServiceControllerStatus.Stopped))
+                {
+                    continue;
+                }
+
+                using var controller = new ServiceController(serviceName);
+                controller.Refresh();
+                if (snapshot.Status == ServiceControllerStatus.Running && controller.Status != ServiceControllerStatus.Running)
+                {
+                    controller.Start();
+                    controller.WaitForStatus(ServiceControllerStatus.Running, ServiceStatusTimeout);
+                }
+                else if (snapshot.Status == ServiceControllerStatus.Stopped && controller.Status != ServiceControllerStatus.Stopped)
+                {
+                    if (!controller.CanStop)
+                    {
+                        throw new InvalidOperationException($"Service '{serviceName}' cannot be stopped to restore its original state.");
+                    }
+
+                    controller.Stop();
+                    controller.WaitForStatus(ServiceControllerStatus.Stopped, ServiceStatusTimeout);
+                }
+            }
+        }).ConfigureAwait(false);
     }
 
     // Checks if a per-item rollback point exists for the given tag
@@ -173,6 +329,7 @@ public static class ItemRollbackService
 
             // Call the optimization helper directly
             await OptimizationOptions.ExecuteToggleDirectAsync(tag, preApplyState).ConfigureAwait(false);
+            await RestoreServiceStatesAsync(tag).ConfigureAwait(false);
 
             await Task.Delay(300).ConfigureAwait(false);
 

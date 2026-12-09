@@ -352,11 +352,6 @@ public static class IntelligentOptimizationEngine
                     item.IsRecommended = true;
                     item.RecommendationReason = "Recommended: Eliminates background Xbox DVR recording overhead.";
                 }
-                else if (item.Tag.Equals("CompatibilityAssistant", StringComparison.OrdinalIgnoreCase))
-                {
-                    item.IsRecommended = true;
-                    item.RecommendationReason = "Recommended: Prevents compatibility assistant hooks on application installers.";
-                }
                 else if (item.Tag.Equals("SMBv1", StringComparison.OrdinalIgnoreCase))
                 {
                     item.IsRecommended = true;
@@ -428,7 +423,12 @@ public static class IntelligentOptimizationEngine
             {
                 // Capture pre-apply backup
                 bool preApplyState = item.IsApplied;
-                ItemRollbackService.SavePreApplyBackup(item.Tag, preApplyState, item.TechnicalDetails);
+                var backupSaved = ItemRollbackService.SavePreApplyBackup(item.Tag, preApplyState, item.TechnicalDetails);
+                if (!backupSaved && ItemRollbackService.RequiresServiceSnapshot(item.Tag))
+                {
+                    _ = LogHelper.LogError($"[IntelligentEngine] Skipping '{item.Tag}' because its original service state could not be backed up.");
+                    continue;
+                }
 
                 // Execute toggle action
                 await OptimizationOptions.ExecuteToggleDirectAsync(item.Tag, true).ConfigureAwait(false);
