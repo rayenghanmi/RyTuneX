@@ -73,6 +73,11 @@ public sealed partial class ProcessesPage : Page
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Error loading processes: {ex.Message}");
+            App.ShowNotification(
+                "UnexpectedError".GetLocalized(),
+                ex.Message,
+                InfoBarSeverity.Error,
+                5000);
         }
         finally
         {

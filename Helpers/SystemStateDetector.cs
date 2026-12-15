@@ -921,13 +921,43 @@ internal static class SystemStateDetector
                     CreateNoWindow = true
                 }
             };
-            process.Start();
-            var output = process.StandardOutput.ReadToEnd();
-            process.WaitForExit();
+
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Failed to start netsh.");
+            }
+
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit(30_000))
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) { _ = LogHelper.LogWarning($"Could not terminate timed-out netsh process: {ex.Message}"); }
+
+                if (!process.WaitForExit(5_000))
+                {
+                    _ = LogHelper.LogWarning($"Timed-out netsh process did not exit after termination was requested.");
+                    return string.Empty;
+                }
+
+                _ = LogHelper.LogWarning($"Timed out running netsh {arguments}.");
+                return string.Empty;
+            }
+
+            var output = outputTask.GetAwaiter().GetResult();
+            var error = errorTask.GetAwaiter().GetResult();
+            if (process.ExitCode != 0)
+            {
+                _ = LogHelper.LogWarning($"netsh {arguments} exited with code {process.ExitCode}: {error.Trim()}");
+                return string.Empty;
+            }
+
             return output.Trim();
         }
-        catch
+        catch (Exception ex)
         {
+            _ = LogHelper.LogError($"Error running netsh {arguments}: {ex.Message}");
             return string.Empty;
         }
     }

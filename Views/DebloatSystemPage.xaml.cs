@@ -160,7 +160,12 @@ public sealed partial class DebloatSystemPage : Page
         }
         catch (Exception ex)
         {
-            _ = LogHelper.Log($"Error loading installed apps: {ex.Message}\nStack Trace: {ex.StackTrace}");
+            _ = LogHelper.LogError($"Error loading installed apps: {ex.Message}\nStack Trace: {ex.StackTrace}");
+            App.ShowNotification(
+                RyTuneX.Helpers.ResourceExtensions.GetLocalized("Debloat"),
+                RyTuneX.Helpers.ResourceExtensions.GetLocalized("UnexpectedError"),
+                InfoBarSeverity.Error,
+                5000);
             DispatcherQueue.TryEnqueue(() =>
             {
                 gettingAppsLoading.Visibility = Visibility.Collapsed;
@@ -763,12 +768,11 @@ public class NullToVisibilityConverter : IValueConverter
 {
     public object Convert(object value, Type targetType, object parameter, string language)
     {
-        // Convert null to Collapsed and non-null to Visible
         return value == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    public object ConvertBack(object value, Type targetType, object parameter, string language)
+    public object? ConvertBack(object value, Type targetType, object parameter, string language)
     {
-        throw new NotImplementedException();
+        throw new NotSupportedException("NullToVisibilityConverter only supports one-way bindings.");
     }
 }

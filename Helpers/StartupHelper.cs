@@ -14,6 +14,24 @@ public static class StartupHelper
     private const string StartupApprovedFolderHKCU = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
     private const string StartupApprovedFolderHKLM = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\StartupFolder";
 
+    private static (string StandardOutput, string StandardError, int ExitCode) RunProcessWithTimeout(Process process, TimeSpan timeout)
+    {
+        var standardOutputTask = process.StandardOutput.ReadToEndAsync();
+        var standardErrorTask = process.StandardError.ReadToEndAsync();
+
+        if (!process.WaitForExit((int)timeout.TotalMilliseconds))
+        {
+            try { process.Kill(entireProcessTree: true); }
+            catch (Exception ex) { _ = LogHelper.LogWarning($"Could not terminate timed-out process: {ex.Message}"); }
+
+            process.WaitForExit(5_000);
+            throw new TimeoutException($"Process did not exit within {timeout.TotalSeconds:0} seconds.");
+        }
+
+        Task.WaitAll(standardOutputTask, standardErrorTask);
+        return (standardOutputTask.Result, standardErrorTask.Result, process.ExitCode);
+    }
+
     public static async Task<List<StartupItem>> GetStartupItemsAsync()
     {
         return await Task.Run(() =>
@@ -181,8 +199,12 @@ public static class StartupHelper
             using var proc = Process.Start(psi);
             if (proc == null) return;
 
-            var output = proc.StandardOutput.ReadToEnd();
-            proc.WaitForExit(5000);
+            var (output, error, exitCode) = RunProcessWithTimeout(proc, TimeSpan.FromSeconds(5));
+            if (exitCode != 0)
+            {
+                _ = LogHelper.LogWarning($"Get-ScheduledTask failed (Exit {exitCode}): {error.Trim()}");
+                return;
+            }
 
             if (string.IsNullOrWhiteSpace(output)) return;
 
@@ -587,15 +609,13 @@ public static class StartupHelper
                         using var p = Process.Start(psi);
                         if (p != null)
                         {
-                            var stdout = p.StandardOutput.ReadToEnd();
-                            var stderr = p.StandardError.ReadToEnd();
-                            p.WaitForExit(4000);
-                            if (p.ExitCode == 0)
+                            var (_, stderr, exitCode) = RunProcessWithTimeout(p, TimeSpan.FromSeconds(4));
+                            if (exitCode == 0)
                             {
                                 item.IsEnabled = enable;
                                 return true;
                             }
-                            _ = LogHelper.LogWarning($"schtasks /Change failed for {fullPath} (Exit {p.ExitCode}): {stderr.Trim()}");
+                            _ = LogHelper.LogWarning($"schtasks /Change failed for {fullPath} (Exit {exitCode}): {stderr.Trim()}");
                         }
                     }
                     catch (Exception ex)
@@ -621,10 +641,8 @@ public static class StartupHelper
                         using var psProc = Process.Start(psPsi);
                         if (psProc != null)
                         {
-                            var psOut = psProc.StandardOutput.ReadToEnd();
-                            var psErr = psProc.StandardError.ReadToEnd();
-                            psProc.WaitForExit(6000);
-                            if (psProc.ExitCode == 0)
+                            var (_, psErr, exitCode) = RunProcessWithTimeout(psProc, TimeSpan.FromSeconds(6));
+                            if (exitCode == 0)
                             {
                                 item.IsEnabled = enable;
                                 return true;
@@ -779,10 +797,8 @@ public static class StartupHelper
                         using var p = Process.Start(psi);
                         if (p != null)
                         {
-                            p.StandardOutput.ReadToEnd();
-                            p.StandardError.ReadToEnd();
-                            p.WaitForExit(4000);
-                            if (p.ExitCode == 0) return true;
+                            var (_, _, exitCode) = RunProcessWithTimeout(p, TimeSpan.FromSeconds(4));
+                            if (exitCode == 0) return true;
                         }
                     }
                     catch (Exception ex)
@@ -807,10 +823,8 @@ public static class StartupHelper
                         using var psProc = Process.Start(psPsi);
                         if (psProc != null)
                         {
-                            psProc.StandardOutput.ReadToEnd();
-                            psProc.StandardError.ReadToEnd();
-                            psProc.WaitForExit(6000);
-                            if (psProc.ExitCode == 0) return true;
+                            var (_, _, exitCode) = RunProcessWithTimeout(psProc, TimeSpan.FromSeconds(6));
+                            if (exitCode == 0) return true;
                         }
                     }
                     catch { }
@@ -1163,10 +1177,8 @@ public static class StartupHelper
             };
             using var p = Process.Start(psi);
             if (p == null) return null;
-            var output = p.StandardOutput.ReadToEnd();
-            var err = p.StandardError.ReadToEnd();
-            p.WaitForExit(3000);
-            if (p.ExitCode != 0 || string.IsNullOrWhiteSpace(output)) return null;
+            var (output, err, exitCode) = RunProcessWithTimeout(p, TimeSpan.FromSeconds(3));
+            if (exitCode != 0 || string.IsNullOrWhiteSpace(output)) return null;
 
             // CSV output: "TaskName","Next Run Time","Status"
             var parts = output.Trim().Split(',');

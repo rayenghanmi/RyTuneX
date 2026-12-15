@@ -521,6 +521,32 @@ public sealed partial class SecurityPage : Page
         }
     }
 
+    private static async Task RunDefenderCommandAsync(string arguments)
+    {
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = arguments,
+                UseShellExecute = true,
+                CreateNoWindow = false,
+                WindowStyle = ProcessWindowStyle.Hidden
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start PowerShell.");
+        }
+
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"PowerShell exited with code {process.ExitCode}.");
+        }
+    }
+
     private async void RunQuickScan_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -530,22 +556,7 @@ public sealed partial class SecurityPage : Page
             QuickScanProgressRing.Visibility = Visibility.Visible;
             QuickScanIcon.Visibility = Visibility.Collapsed;
 
-            await Task.Run(() =>
-            {
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Start-MpScan -ScanType QuickScan\"",
-                        UseShellExecute = true,
-                        CreateNoWindow = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    }
-                };
-                process.Start();
-                process.WaitForExit();
-            }).ConfigureAwait(true);
+            await RunDefenderCommandAsync("-NoProfile -ExecutionPolicy Bypass -Command \"Start-MpScan -ScanType QuickScan\"");
 
             App.ShowNotification("SecurityPage_QuickScanTitle".GetLocalized(), "SecurityPage_QuickScanCompleted".GetLocalized(), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success, 5000);
 
@@ -574,22 +585,7 @@ public sealed partial class SecurityPage : Page
             UpdateDefinitionsProgressRing.Visibility = Visibility.Visible;
             UpdateDefinitionsIcon.Visibility = Visibility.Collapsed;
 
-            await Task.Run(() =>
-            {
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Update-MpSignature\"",
-                        UseShellExecute = true,
-                        CreateNoWindow = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    }
-                };
-                process.Start();
-                process.WaitForExit();
-            }).ConfigureAwait(true);
+            await RunDefenderCommandAsync("-NoProfile -ExecutionPolicy Bypass -Command \"Update-MpSignature\"");
 
             App.ShowNotification("SecurityPage_UpdateDefinitionsTitle".GetLocalized(), "SecurityPage_DefinitionsUpdated".GetLocalized(), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success, 5000);
 

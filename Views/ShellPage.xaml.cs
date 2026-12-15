@@ -61,6 +61,15 @@ public sealed partial class ShellPage : Page
             {
                 await Task.Delay(1500);
 
+                try
+                {
+                    SystemUpdateHelper.CheckForSystemUpdate();
+                }
+                catch (Exception ex)
+                {
+                    _ = LogHelper.LogError($"System update check during shell startup failed: {ex.Message}");
+                }
+
                 var settings = ApplicationData.Current.LocalSettings.Values;
                 if (!settings.ContainsKey("FirstRun") || (bool)settings["FirstRun"])
                 {
