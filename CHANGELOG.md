@@ -4,14 +4,23 @@ All notable changes to this branch will be documented in this file.
 
 ## 1.8.1 - Unreleased
 
+### Added
+
+- Added 15-minute default timeouts and cancellation support to shared command execution; timeout handling requests termination of process trees.
+
 ### Fixes
 
 - Classified Telemetry Services and Compatibility Assistant changes as `Caution` and excluded them from automatic presets.
-- Captured and restored the original startup and running states of affected services when toggles are reversed or rolled back.
 - Fixed Windows update detection running after the shell's one-time startup prompt check, which prevented the re-apply prompt from appearing.
 - Fixed Deep Clean restoring selected services to their original running or stopped states.
-- Limited browser cleanup to known cache directories; it no longer removes browser Service Worker or Edge WebView profile data.
+- Fixed Deep Clean reporting success after delete or shell-command failures.
 
+### Changes
+
+- Captured and restored the original startup and running states of affected services when toggles are reversed or rolled back.
+- Limited browser cleanup to known cache directories; it no longer removes browser Service Worker or Edge WebView profile data.
+- Limited the Network Cache cleanup to flushing DNS; Winsock reset remains available as a separate network operation.
+- Made PowerShell command failures return actionable errors instead of treating empty output as success.
 
 ## 1.8.0 - Released
 

@@ -32,6 +32,11 @@ public class AppInfo : Tuple<string, string, bool>
 
 internal partial class OptimizationOptions
 {
+    private static readonly TimeSpan DefaultProcessTimeout = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan ProcessTerminationTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly record struct ProcessResult(string StandardOutput, string StandardError, int ExitCode);
+
     // Queueing to serialize toggle operations
     private static readonly SemaphoreSlim _toggleQueueLock = new(1, 1);
     private static readonly ConcurrentQueue<Func<CancellationToken, Task>> _toggleQueue = new();
@@ -374,9 +379,14 @@ internal partial class OptimizationOptions
         _ = LogHelper.Log($"Uninstall string for {appName}: {uninstallString}");
 
         var exitCode = await StartInCmd(uninstallString).ConfigureAwait(false);
-        if (exitCode != 0)
+        if (exitCode is 3010 or 1641)
+        {
+            _ = LogHelper.LogWarning($"Uninstall of Win32 app '{appName}' completed with reboot-required exit code {exitCode}.");
+        }
+        else if (exitCode != 0)
         {
             _ = LogHelper.LogWarning($"Uninstall of Win32 app '{appName}' exited with code {exitCode}.");
+            throw new InvalidOperationException($"Uninstaller for '{appName}' exited with code {exitCode}.");
         }
     }
 
@@ -389,7 +399,11 @@ internal partial class OptimizationOptions
         {
             var scriptFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "RemoveEdge.ps1");
             var cmdCommand = $"powershell.exe -ExecutionPolicy Bypass -File \"{scriptFilePath}\" -UninstallEdge -RemoveEdgeData -NonInteractive";
-            await StartInCmd(cmdCommand).ConfigureAwait(false);
+            var exitCode = await StartInCmd(cmdCommand).ConfigureAwait(false);
+            if (exitCode != 0)
+            {
+                throw new InvalidOperationException($"Edge removal script exited with code {exitCode}.");
+            }
             return;
         }
 
@@ -461,6 +475,7 @@ internal partial class OptimizationOptions
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Fallback PowerShell cleanup error for {packageId}: {ex.Message}");
+            throw new InvalidOperationException($"Failed to complete package removal for '{appName}'.", ex);
         }
     }
 
@@ -687,7 +702,72 @@ internal partial class OptimizationOptions
         return m.Success ? int.Parse(m.Groups[1].Value) : 100;
     }
 
-    internal static async Task<int> StartInCmd(string command)
+    private static async Task<ProcessResult> RunProcessAsync(
+        Process process,
+        string operation,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start {operation}.");
+        }
+
+        var standardOutputTask = process.StartInfo.RedirectStandardOutput
+            ? process.StandardOutput.ReadToEndAsync()
+            : Task.FromResult(string.Empty);
+        var standardErrorTask = process.StartInfo.RedirectStandardError
+            ? process.StandardError.ReadToEndAsync()
+            : Task.FromResult(string.Empty);
+        var effectiveTimeout = timeout ?? DefaultProcessTimeout;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeout);
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+        {
+            var timedOut = !cancellationToken.IsCancellationRequested;
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception killException)
+                {
+                    _ = LogHelper.LogWarning($"Could not terminate {operation} after cancellation: {killException.Message}");
+                }
+            }
+
+            using (var terminationCts = new CancellationTokenSource(ProcessTerminationTimeout))
+            {
+                try { await process.WaitForExitAsync(terminationCts.Token).ConfigureAwait(false); }
+                catch (Exception waitException) { _ = LogHelper.LogWarning($"Could not wait for {operation} to exit after termination: {waitException.Message}"); }
+            }
+
+            try { await Task.WhenAll(standardOutputTask, standardErrorTask).WaitAsync(ProcessTerminationTimeout).ConfigureAwait(false); }
+            catch { }
+
+            if (!timedOut)
+            {
+                throw;
+            }
+
+            throw new TimeoutException($"{operation} exceeded the {effectiveTimeout.TotalMinutes:0.#}-minute timeout; process termination was requested.", ex);
+        }
+
+        await Task.WhenAll(standardOutputTask, standardErrorTask).ConfigureAwait(false);
+        return new ProcessResult(standardOutputTask.Result, standardErrorTask.Result, process.ExitCode);
+    }
+
+    internal static async Task<int> StartInCmd(
+        string command,
+        CancellationToken cancellationToken = default,
+        TimeSpan? timeout = null)
     {
         try
         {
@@ -708,20 +788,14 @@ internal partial class OptimizationOptions
                 }
             };
 
-            process.Start();
+            var result = await RunProcessAsync(process, "Command Prompt command", timeout, cancellationToken).ConfigureAwait(false);
 
-            var stdErrTask = process.StandardError.ReadToEndAsync();
-
-            await process.WaitForExitAsync().ConfigureAwait(false);
-
-            var errorOutput = await stdErrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0)
+            if (result.ExitCode != 0)
             {
-                _ = LogHelper.LogError($"Command failed (exit {process.ExitCode})\n{errorOutput}");
+                _ = LogHelper.LogError($"Command failed (exit {result.ExitCode})\n{result.StandardError}");
             }
 
-            return process.ExitCode;
+            return result.ExitCode;
         }
         catch (Exception ex)
         {
@@ -730,18 +804,22 @@ internal partial class OptimizationOptions
         }
     }
 
-    internal static async Task<string> RunPowerShell(string command)
+    internal static async Task<string> RunPowerShell(
+        string command,
+        CancellationToken cancellationToken = default,
+        TimeSpan? timeout = null)
     {
         var psPath = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysNative", "WindowsPowerShell", "v1.0", "powershell.exe")
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
+        var script = "$ErrorActionPreference = 'Stop'; try { & { " + command + " } } catch { [Console]::Error.WriteLine($_); exit 1 }";
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
             {
                 FileName = psPath,
-                Arguments = $"-NoProfile -NonInteractive -Command \"{command}\"",
+                Arguments = $"-NoProfile -NonInteractive -Command \"{script}\"",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -749,13 +827,17 @@ internal partial class OptimizationOptions
             }
         };
 
-        process.Start();
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync().ConfigureAwait(false);
-        var output = await outputTask.ConfigureAwait(false);
-        await errorTask.ConfigureAwait(false); // drain stderr to prevent deadlock
-        return output.Trim();
+        var result = await RunProcessAsync(process, "PowerShell command", timeout, cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+        {
+            var error = result.StandardError.Trim();
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(error)
+                    ? $"PowerShell command failed with exit code {result.ExitCode}."
+                    : $"PowerShell command failed with exit code {result.ExitCode}: {error}");
+        }
+
+        return result.StandardOutput.Trim();
     }
 
     public static async Task RevertAllChanges()

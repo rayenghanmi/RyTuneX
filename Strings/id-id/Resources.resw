@@ -3377,7 +3377,7 @@ Apakah Anda ingin RyTuneX menerapkan ulang semua pengaturan yang disimpan ({2} t
     <value>Cache Jaringan</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>Cache resolver DNS dan reset katalog Winsock</value>
+    <value>Bersihkan cache resolver DNS</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Tempat Sampah</value>

@@ -3379,7 +3379,7 @@ Möchten Sie, dass RyTuneX alle gespeicherten Einstellungen erneut anwendet ({2}
     <value>Netzwerk-Cache</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>DNS-Resolver-Cache und Winsock-Katalog-Reset</value>
+    <value>DNS-Resolver-Cache leeren</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Papierkorb</value>

@@ -3385,7 +3385,7 @@ Would you like RyTuneX to re-apply all your saved settings ({2} total: {3} optim
     <value>Network Cache</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>DNS resolver cache and Winsock catalog reset</value>
+    <value>Flush the DNS resolver cache</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Recycle Bin</value>

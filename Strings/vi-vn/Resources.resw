@@ -3379,7 +3379,7 @@ Bạn có muốn RyTuneX áp dụng lại tất cả cài đặt đã lưu khôn
     <value>Bộ nhớ cache mạng</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>Bộ nhớ cache phân giải DNS và đặt lại danh mục Winsock</value>
+    <value>Xóa bộ nhớ cache phân giải DNS</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Thùng rác</value>

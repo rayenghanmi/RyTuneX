@@ -3379,7 +3379,7 @@ RyTuneX で保存されたすべての設定を再適用しますか (合計 {2}
     <value>ネットワークキャッシュ</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>DNS リゾルバーキャッシュと Winsock カタログのリセット</value>
+    <value>DNS リゾルバーキャッシュを消去します</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>ごみ箱</value>

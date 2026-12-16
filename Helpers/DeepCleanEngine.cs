@@ -98,11 +98,11 @@ internal static class DeepCleanEngine
             ],
             CleanCommands =
             [
-                "del /F /Q %localappdata%\\IconCache.db",
-                "del /F /S /Q %localappdata%\\Microsoft\\Windows\\Explorer\\iconcache*",
-                "del /F /S /Q %localappdata%\\Microsoft\\Windows\\Explorer\\thumbcache*",
-                "del /F /Q %appdata%\\Microsoft\\Windows\\Recent\\AutomaticDestinations\\*",
-                "del /F /Q %appdata%\\Microsoft\\Windows\\Recent\\CustomDestinations\\*"
+                "if exist \"%localappdata%\\IconCache.db\" del /F /Q \"%localappdata%\\IconCache.db\"",
+                "if exist \"%localappdata%\\Microsoft\\Windows\\Explorer\\iconcache*\" del /F /S /Q \"%localappdata%\\Microsoft\\Windows\\Explorer\\iconcache*\"",
+                "if exist \"%localappdata%\\Microsoft\\Windows\\Explorer\\thumbcache*\" del /F /S /Q \"%localappdata%\\Microsoft\\Windows\\Explorer\\thumbcache*\"",
+                "if exist \"%appdata%\\Microsoft\\Windows\\Recent\\AutomaticDestinations\\*\" del /F /Q \"%appdata%\\Microsoft\\Windows\\Recent\\AutomaticDestinations\\*\"",
+                "if exist \"%appdata%\\Microsoft\\Windows\\Recent\\CustomDestinations\\*\" del /F /Q \"%appdata%\\Microsoft\\Windows\\Recent\\CustomDestinations\\*\""
             ],
             RequiresExplorerRestart = true
         },
@@ -159,11 +159,11 @@ internal static class DeepCleanEngine
             ],
             CleanCommands =
             [
-                "del /F /S /Q %windir%\\Logs\\CBS\\*",
-                "del /F /S /Q %windir%\\Logs\\DISM\\*",
-                "del /F /S /Q %windir%\\Panther\\*",
-                "del /F /S /Q %appdata%\\TeamViewer\\*.log",
-                "del /F /S /Q %appdata%\\AnyDesk\\*.trace"
+                "if exist \"%windir%\\Logs\\CBS\\*\" del /F /S /Q \"%windir%\\Logs\\CBS\\*\"",
+                "if exist \"%windir%\\Logs\\DISM\\*\" del /F /S /Q \"%windir%\\Logs\\DISM\\*\"",
+                "if exist \"%windir%\\Panther\\*\" del /F /S /Q \"%windir%\\Panther\\*\"",
+                "if exist \"%appdata%\\TeamViewer\\*.log\" del /F /S /Q \"%appdata%\\TeamViewer\\*.log\"",
+                "if exist \"%appdata%\\AnyDesk\\*.trace\" del /F /S /Q \"%appdata%\\AnyDesk\\*.trace\""
             ],
             ServicesToStop = ["WSearch"]
         },
@@ -225,8 +225,7 @@ internal static class DeepCleanEngine
             Glyph = "\uE968",
             CleanCommands =
             [
-                "ipconfig /flushdns",
-                "netsh winsock reset"
+                "ipconfig /flushdns"
             ]
         },
         new()
@@ -293,6 +292,8 @@ internal static class DeepCleanEngine
     {
         _ = LogHelper.Log($"DeepClean: starting with {categories.Count} categories");
         long totalCleaned = 0;
+        var succeeded = true;
+        var explorerWasRunning = Process.GetProcessesByName("explorer").Length > 0;
         var allServices = categories
             .SelectMany(c => c.ServicesToStop)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -310,7 +311,11 @@ internal static class DeepCleanEngine
                 }
 
                 _ = LogHelper.Log($"DeepClean: stopping service {service}");
-                await OptimizationOptions.StartInCmd($"net stop {service} /y").ConfigureAwait(false);
+                var exitCode = await OptimizationOptions.StartInCmd($"net stop {service} /y").ConfigureAwait(false);
+                if (exitCode != 0)
+                {
+                    succeeded = false;
+                }
             }
 
             // Separate explorer-dependent and normal categories
@@ -320,50 +325,67 @@ internal static class DeepCleanEngine
             // Process explorer-dependent categories with Explorer killed
             if (explorerCategories.Count > 0)
             {
-                _ = LogHelper.Log("DeepClean: killing Explorer for locked file access");
-                await OptimizationOptions.StartInCmd("taskkill /F /IM explorer.exe").ConfigureAwait(false);
+                if (explorerWasRunning)
+                {
+                    _ = LogHelper.Log("DeepClean: killing Explorer for locked file access");
+                    var exitCode = await OptimizationOptions.StartInCmd("taskkill /F /IM explorer.exe").ConfigureAwait(false);
+                    if (exitCode != 0)
+                    {
+                        succeeded = false;
+                    }
+                }
 
                 foreach (var cat in explorerCategories)
                 {
-                    totalCleaned += await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
+                    var result = await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
+                    totalCleaned += result.BytesCleaned;
+                    succeeded &= result.Success;
                 }
-
-                _ = LogHelper.Log("DeepClean: restarting Explorer");
-                await OptimizationOptions.StartInCmd("start %SystemRoot%\\explorer.exe").ConfigureAwait(false);
             }
 
             // Process remaining categories
             foreach (var cat in normalCategories)
             {
-                totalCleaned += await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
+                var result = await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
+                totalCleaned += result.BytesCleaned;
+                succeeded &= result.Success;
             }
 
-            _ = LogHelper.Log($"DeepClean: completed successfully, cleaned {FormatBytes(totalCleaned)}");
-            return (true, totalCleaned);
+            _ = LogHelper.Log($"DeepClean: {(succeeded ? "completed" : "completed with one or more failures")}, cleaned {FormatBytes(totalCleaned)}");
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"DeepClean error: {ex.Message}");
-
-            return (false, totalCleaned);
+            succeeded = false;
         }
         finally
         {
-            // Safety: ensure Explorer is running even when a cleanup step fails.
-            try
+            // Restore Explorer only if it was running before this cleanup.
+            if (explorerWasRunning)
             {
-                if (Process.GetProcessesByName("explorer").Length == 0)
+                try
                 {
-                    await OptimizationOptions.StartInCmd("start %SystemRoot%\\explorer.exe").ConfigureAwait(false);
+                    if (Process.GetProcessesByName("explorer").Length == 0)
+                    {
+                        _ = LogHelper.Log("DeepClean: restarting Explorer");
+                        var exitCode = await OptimizationOptions.StartInCmd("start %SystemRoot%\\explorer.exe").ConfigureAwait(false);
+                        if (exitCode != 0)
+                        {
+                            succeeded = false;
+                        }
+                    }
+                }
+                catch (Exception ex)
+                {
+                    succeeded = false;
+                    _ = LogHelper.LogWarning($"DeepClean: could not ensure Explorer is running: {ex.Message}");
                 }
             }
-            catch (Exception ex)
-            {
-                _ = LogHelper.LogWarning($"DeepClean: could not ensure Explorer is running: {ex.Message}");
-            }
 
-            await RestoreServiceStatesAsync(originalServiceStates).ConfigureAwait(false);
+            succeeded &= await RestoreServiceStatesAsync(originalServiceStates).ConfigureAwait(false);
         }
+
+        return (succeeded, totalCleaned);
     }
 
     private static Dictionary<string, ServiceControllerStatus?> CaptureServiceStates(IEnumerable<string> serviceNames)
@@ -386,10 +408,11 @@ internal static class DeepCleanEngine
         return states;
     }
 
-    private static async Task RestoreServiceStatesAsync(Dictionary<string, ServiceControllerStatus?> originalStates)
+    private static async Task<bool> RestoreServiceStatesAsync(Dictionary<string, ServiceControllerStatus?> originalStates)
     {
-        await Task.Run(() =>
+        return await Task.Run(() =>
         {
+            var succeeded = true;
             foreach (var (serviceName, originalState) in originalStates)
             {
                 if (originalState is not (ServiceControllerStatus.Running or ServiceControllerStatus.Stopped))
@@ -417,14 +440,16 @@ internal static class DeepCleanEngine
                 }
                 catch (Exception ex)
                 {
+                    succeeded = false;
                     _ = LogHelper.LogWarning($"DeepClean: could not restore state for service '{serviceName}': {ex.Message}");
                 }
             }
+            return succeeded;
         }).ConfigureAwait(false);
     }
 
     // Cleans a single category: deletes directories then runs commands
-    private static async Task<long> CleanSingleCategoryAsync(CleanupCategory category)
+    private static async Task<(bool Success, long BytesCleaned)> CleanSingleCategoryAsync(CleanupCategory category)
     {
         _ = LogHelper.Log($"DeepClean: cleaning category '{category.Id}'");
         long cleaned = 0;
@@ -433,6 +458,8 @@ internal static class DeepCleanEngine
         {
             return CleanBrowserCaches();
         }
+
+        var succeeded = true;
 
         // Delete directories
         foreach (var rawPath in category.DirectoryPaths)
@@ -449,6 +476,7 @@ internal static class DeepCleanEngine
             }
             catch (Exception ex)
             {
+                succeeded = false;
                 _ = LogHelper.LogWarning($"DeepClean: could not delete '{path}': {ex.Message}");
             }
         }
@@ -458,15 +486,21 @@ internal static class DeepCleanEngine
         {
             try
             {
-                await OptimizationOptions.StartInCmd(cmd).ConfigureAwait(false);
+                var exitCode = await OptimizationOptions.StartInCmd(cmd).ConfigureAwait(false);
+                if (exitCode != 0)
+                {
+                    succeeded = false;
+                    _ = LogHelper.LogWarning($"DeepClean: command returned exit code {exitCode}: {cmd}");
+                }
             }
             catch (Exception ex)
             {
+                succeeded = false;
                 _ = LogHelper.LogWarning($"DeepClean: command failed: {ex.Message}");
             }
         }
 
-        return cleaned;
+        return (succeeded, cleaned);
     }
 
     // Formats a byte count into a human-readable string
@@ -520,9 +554,10 @@ internal static class DeepCleanEngine
         return GetBrowserCacheDirectories().Sum(GetDirectorySize);
     }
 
-    private static long CleanBrowserCaches()
+    private static (bool Success, long BytesCleaned) CleanBrowserCaches()
     {
         long cleaned = 0;
+        var succeeded = true;
         foreach (var cachePath in GetBrowserCacheDirectories())
         {
             try
@@ -538,11 +573,12 @@ internal static class DeepCleanEngine
             }
             catch (Exception ex)
             {
+                succeeded = false;
                 _ = LogHelper.LogWarning($"DeepClean: could not delete browser cache '{cachePath}': {ex.Message}");
             }
         }
 
-        return cleaned;
+        return (succeeded, cleaned);
     }
 
     private static List<string> GetBrowserCacheDirectories()

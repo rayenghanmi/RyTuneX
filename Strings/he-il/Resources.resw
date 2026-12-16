@@ -3379,7 +3379,7 @@
     <value>מטמון רשת</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>מטמון מפענח DNS ואיפוס קטלוג Winsock</value>
+    <value>ניקוי מטמון מפענח ה-DNS</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>סל המיחזור</value>

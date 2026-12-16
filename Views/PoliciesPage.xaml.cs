@@ -363,7 +363,7 @@ public sealed partial class PoliciesPage : Page
         if (policy == null)
             return;
 
-        await RemovePoliciesAsync([policy.Policy]);
+        await RemovePoliciesAsync(new[] { policy.Policy });
     }
 
     private async void RemoveSelectedButton_Click(object sender, RoutedEventArgs e)
