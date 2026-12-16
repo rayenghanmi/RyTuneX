@@ -3376,7 +3376,7 @@
     <value>Сетевой кэш</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>Кэш распознавателя DNS и сброс каталога Winsock</value>
+    <value>Очистка кэша DNS-резолвера</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Корзина</value>

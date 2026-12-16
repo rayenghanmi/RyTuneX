@@ -74,7 +74,10 @@ public sealed partial class SecurityPage : Page
         if (_isCheckInProgress)
             return;
 
+        using var operation = OperationCancellationManager.BeginOperation(cancellationToken);
+        cancellationToken = operation.Token;
         _isCheckInProgress = true;
+        SetRefreshButtonLoading(true);
         _ = LogHelper.Log("Starting security status check");
 
         try
@@ -82,19 +85,31 @@ public sealed partial class SecurityPage : Page
             // Run all checks in parallel on background thread
             var checksTask = Task.Run(async () =>
             {
-                var antivirusInfo = await GetAntivirusInfoAsync(cancellationToken).ConfigureAwait(false);
-                var firewallProtection = await IsFirewallEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var windowsUpdate = await IsWindowsUpdateEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var smartscreen = await IsSmartScreenEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var realTimeProtection = await IsRealTimeProtectionEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var uac = await IsUACEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var tamperProtection = await IsTamperProtectionEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var controlledFolderAccess = await IsControlledFolderAccessEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var bitLockerEnabled = await IsBitLockerEnabledAsync(cancellationToken).ConfigureAwait(false);
-                var defenderServiceEnabled = await IsDefenderServiceEnabledAsync(cancellationToken).ConfigureAwait(false);
+                var antivirusTask = GetAntivirusInfoAsync(cancellationToken);
+                var firewallTask = IsFirewallEnabledAsync(cancellationToken);
+                var windowsUpdateTask = IsWindowsUpdateEnabledAsync(cancellationToken);
+                var smartScreenTask = IsSmartScreenEnabledAsync(cancellationToken);
+                var realTimeTask = IsRealTimeProtectionEnabledAsync(cancellationToken);
+                var uacTask = IsUACEnabledAsync(cancellationToken);
+                var tamperTask = IsTamperProtectionEnabledAsync(cancellationToken);
+                var controlledFolderTask = IsControlledFolderAccessEnabledAsync(cancellationToken);
+                var bitLockerTask = IsBitLockerEnabledAsync(cancellationToken);
+                var defenderServiceTask = IsDefenderServiceEnabledAsync(cancellationToken);
 
-                return (antivirusInfo, firewallProtection, windowsUpdate, smartscreen, realTimeProtection,
-                        uac, tamperProtection, controlledFolderAccess, bitLockerEnabled, defenderServiceEnabled);
+                await Task.WhenAll(antivirusTask, firewallTask, windowsUpdateTask, smartScreenTask,
+                    realTimeTask, uacTask, tamperTask, controlledFolderTask, bitLockerTask,
+                    defenderServiceTask).ConfigureAwait(false);
+
+                return (antivirusInfo: await antivirusTask.ConfigureAwait(false),
+                    firewallProtection: await firewallTask.ConfigureAwait(false),
+                    windowsUpdate: await windowsUpdateTask.ConfigureAwait(false),
+                    smartscreen: await smartScreenTask.ConfigureAwait(false),
+                    realTimeProtection: await realTimeTask.ConfigureAwait(false),
+                    uac: await uacTask.ConfigureAwait(false),
+                    tamperProtection: await tamperTask.ConfigureAwait(false),
+                    controlledFolderAccess: await controlledFolderTask.ConfigureAwait(false),
+                    bitLockerEnabled: await bitLockerTask.ConfigureAwait(false),
+                    defenderServiceEnabled: await defenderServiceTask.ConfigureAwait(false));
             }, cancellationToken);
 
             var results = await checksTask.ConfigureAwait(true);
@@ -146,13 +161,24 @@ public sealed partial class SecurityPage : Page
         finally
         {
             _isCheckInProgress = false;
+            SetRefreshButtonLoading(false);
         }
     }
 
-    private void UpdateStatusCard(TextBlock statusText, HyperlinkButton link, bool isEnabled)
+    private void SetRefreshButtonLoading(bool isLoading)
     {
-        statusText.Text = isEnabled ? "Enabled".GetLocalized() : "Disabled".GetLocalized();
-        link.Visibility = isEnabled ? Visibility.Collapsed : Visibility.Visible;
+        RefreshButton.IsEnabled = !isLoading;
+        RefreshProgressRing.IsActive = isLoading;
+        RefreshProgressRing.Visibility = isLoading ? Visibility.Visible : Visibility.Collapsed;
+        RefreshIcon.Visibility = isLoading ? Visibility.Collapsed : Visibility.Visible;
+    }
+
+    private void UpdateStatusCard(TextBlock statusText, HyperlinkButton link, bool? isEnabled)
+    {
+        statusText.Text = isEnabled.HasValue
+            ? (isEnabled.Value ? "Enabled".GetLocalized() : "Disabled".GetLocalized())
+            : "RepairPage_RowStatus_Unknown".GetLocalized();
+        link.Visibility = isEnabled == false ? Visibility.Visible : Visibility.Collapsed;
     }
 
     [Flags]
@@ -170,7 +196,7 @@ public sealed partial class SecurityPage : Page
         {
             get; set;
         }
-        public bool IsEnabled
+        public bool? IsEnabled
         {
             get; set;
         }
@@ -182,7 +208,7 @@ public sealed partial class SecurityPage : Page
 
     private async Task<AntivirusInfo> GetAntivirusInfoAsync(CancellationToken cancellationToken = default)
     {
-        var result = new AntivirusInfo { ProductName = "Windows Defender", IsEnabled = false };
+        var result = new AntivirusInfo { ProductName = "Windows Defender", IsEnabled = null };
 
         try
         {
@@ -190,15 +216,19 @@ public sealed partial class SecurityPage : Page
             var command = @"
                 $av = Get-CimInstance -Namespace 'root\SecurityCenter2' -ClassName 'AntiVirusProduct' -ErrorAction SilentlyContinue | Select-Object -First 1
                 if ($av) {
-                    $av.displayName
-                    $av.productState
+                    $name = $av.displayName
+                    $state = $av.productState
                 } else {
-                    'Windows Defender'
-                    '0'
+                    $name = 'Windows Defender'
+                    $state = '0'
                 }
+                $signatureDate = try { (Get-MpComputerStatus -ErrorAction Stop).AntivirusSignatureLastUpdated } catch { $null }
+                Write-Output $name
+                Write-Output $state
+                if ($signatureDate) { Write-Output $signatureDate.ToString('o') }
             ";
 
-            var output = await OptimizationOptions.RunPowerShell(command).ConfigureAwait(false);
+            var output = await OptimizationOptions.RunPowerShell(command, cancellationToken).ConfigureAwait(false);
             var lines = output.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
 
             if (lines.Length >= 2)
@@ -211,10 +241,7 @@ public sealed partial class SecurityPage : Page
                 }
             }
 
-            // Get signature update date
-            var sigCommand = @"(Get-MpComputerStatus -ErrorAction SilentlyContinue).AntivirusSignatureLastUpdated.ToString('o')";
-            var sigOutput = await OptimizationOptions.RunPowerShell(sigCommand).ConfigureAwait(false);
-            if (DateTime.TryParse(sigOutput, out var sigDate))
+            if (lines.Length >= 3 && DateTime.TryParse(lines[2], out var sigDate))
             {
                 result.SignatureUpdated = sigDate;
             }
@@ -227,24 +254,24 @@ public sealed partial class SecurityPage : Page
         return result;
     }
 
-    private async Task<bool> IsFirewallEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsFirewallEnabledAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             var command = @"(Get-NetFirewallProfile -ErrorAction SilentlyContinue | Where-Object { $_.Enabled -eq 'True' }).Count -gt 0";
-            var output = await OptimizationOptions.RunPowerShell(command).ConfigureAwait(false);
+            var output = await OptimizationOptions.RunPowerShell(command, cancellationToken).ConfigureAwait(false);
             return output.Equals("True", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Error checking firewall: {ex.Message}");
         }
-        return false;
+        return null;
     }
 
-    private async Task<bool> IsWindowsUpdateEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsWindowsUpdateEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() =>
+        return await Task.Run<bool?>(() =>
         {
             try
             {
@@ -268,13 +295,13 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking Windows Update: {ex.Message}");
             }
-            return false;
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsSmartScreenEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsSmartScreenEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() =>
+        return await Task.Run<bool?>(() =>
         {
             try
             {
@@ -307,13 +334,13 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking SmartScreen: {ex.Message}");
             }
-            return true; // Default to enabled if we can't determine
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsRealTimeProtectionEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsRealTimeProtectionEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() =>
+        return await Task.Run<bool?>(() =>
         {
             try
             {
@@ -330,13 +357,13 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking Real-Time Protection: {ex.Message}");
             }
-            return false;
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsUACEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsUACEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() =>
+        return await Task.Run<bool?>(() =>
         {
             try
             {
@@ -348,13 +375,13 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking UAC: {ex.Message}");
             }
-            return false;
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsTamperProtectionEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsTamperProtectionEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() =>
+        return await Task.Run<bool?>(() =>
         {
             try
             {
@@ -372,43 +399,26 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking Tamper Protection: {ex.Message}");
             }
-            return false;
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsControlledFolderAccessEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsControlledFolderAccessEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(async () =>
+        return await Task.Run<bool?>(async () =>
         {
             try
             {
                 try
                 {
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = "-NoProfile -NonInteractive -Command \"(Get-MpPreference).EnableControlledFolderAccess\"",
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        CreateNoWindow = true
-                    };
-
-                    using var process = Process.Start(psi);
-                    if (process != null)
-                    {
-                        var output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
-                        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-
-                        _ = LogHelper.Log($"Controlled Folder Access PowerShell output: '{output}'");
-
-                        // Parse the output
-                        // 0 = Disabled, 1 = Enabled, 2 = Audit mode
-                        if (int.TryParse(output.Trim(), out var status))
-                        {
-                            _ = LogHelper.Log($"Controlled Folder Access status: {status}");
-                            return status != 0; // Enabled if 1 or 2
-                        }
-                    }
+                    var output = await OptimizationOptions.RunPowerShell("(Get-MpPreference).EnableControlledFolderAccess", cancellationToken).ConfigureAwait(false);
+                    _ = LogHelper.Log($"Controlled Folder Access PowerShell output: '{output}'");
+                    if (int.TryParse(output.Trim(), out var status))
+                        return status != 0;
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
                 }
                 catch (Exception psEx)
                 {
@@ -437,29 +447,29 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking Controlled Folder Access: {ex.Message}");
             }
-            return false;
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<bool> IsBitLockerEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsBitLockerEnabledAsync(CancellationToken cancellationToken = default)
     {
         try
         {
             // Use PowerShell to check BitLocker status
             var command = @"(Get-BitLockerVolume -ErrorAction SilentlyContinue | Where-Object { $_.ProtectionStatus -eq 'On' }).Count -gt 0";
-            var output = await OptimizationOptions.RunPowerShell(command).ConfigureAwait(false);
+            var output = await OptimizationOptions.RunPowerShell(command, cancellationToken).ConfigureAwait(false);
             return output.Equals("True", StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Error checking BitLocker: {ex.Message}");
         }
-        return false;
+        return null;
     }
 
-    private async Task<bool> IsDefenderServiceEnabledAsync(CancellationToken cancellationToken = default)
+    private async Task<bool?> IsDefenderServiceEnabledAsync(CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() =>
+        return await Task.Run<bool?>(() =>
         {
             try
             {
@@ -475,20 +485,20 @@ public sealed partial class SecurityPage : Page
             {
                 _ = LogHelper.LogError($"Error checking Defender Service: {ex.Message}");
             }
-            return false;
+            return null;
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private void UpdateSecurityImage(params bool[] featureStates)
+    private void UpdateSecurityImage(params bool?[] featureStates)
     {
-        var disabledCount = featureStates.Count(status => !status);
+        var hasUnknownState = featureStates.Any(status => status is null);
+        var disabledCount = featureStates.Count(status => status == false);
 
-        var imageUri = disabledCount switch
-        {
-            0 => "ms-appx:///Assets/secure.png",     // All features enabled - Green shield
-            <= 2 => "ms-appx:///Assets/warning.png",  // 1-2 features disabled - Warning
-            _ => "ms-appx:///Assets/unsecure.png"     // 3+ features disabled - Red shield
-        };
+        var imageUri = hasUnknownState || disabledCount is > 0 and <= 2
+            ? "ms-appx:///Assets/warning.png"
+            : disabledCount == 0
+                ? "ms-appx:///Assets/secure.png"
+                : "ms-appx:///Assets/unsecure.png";
 
         SecurityStatusImage.Source = new BitmapImage(new Uri(imageUri));
 
@@ -521,6 +531,45 @@ public sealed partial class SecurityPage : Page
         }
     }
 
+    private static async Task RunDefenderCommandAsync(string arguments, CancellationToken cancellationToken)
+    {
+        using var operation = OperationCancellationManager.BeginOperation(cancellationToken);
+        using var process = new Process
+        {
+            StartInfo = new ProcessStartInfo
+            {
+                FileName = "powershell.exe",
+                Arguments = arguments,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                WindowStyle = ProcessWindowStyle.Hidden
+            }
+        };
+
+        if (!process.Start())
+        {
+            throw new InvalidOperationException("Failed to start PowerShell.");
+        }
+
+        try
+        {
+            await process.WaitForExitAsync(operation.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) { _ = LogHelper.LogWarning($"Could not terminate Defender command: {ex.Message}"); }
+            }
+            throw;
+        }
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"PowerShell exited with code {process.ExitCode}.");
+        }
+    }
+
     private async void RunQuickScan_Click(object sender, RoutedEventArgs e)
     {
         try
@@ -530,22 +579,7 @@ public sealed partial class SecurityPage : Page
             QuickScanProgressRing.Visibility = Visibility.Visible;
             QuickScanIcon.Visibility = Visibility.Collapsed;
 
-            await Task.Run(() =>
-            {
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Start-MpScan -ScanType QuickScan\"",
-                        UseShellExecute = true,
-                        CreateNoWindow = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    }
-                };
-                process.Start();
-                process.WaitForExit();
-            }).ConfigureAwait(true);
+            await RunDefenderCommandAsync("-NoProfile -ExecutionPolicy Bypass -Command \"Start-MpScan -ScanType QuickScan\"", _cancellationTokenSource?.Token ?? default);
 
             App.ShowNotification("SecurityPage_QuickScanTitle".GetLocalized(), "SecurityPage_QuickScanCompleted".GetLocalized(), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success, 5000);
 
@@ -574,22 +608,7 @@ public sealed partial class SecurityPage : Page
             UpdateDefinitionsProgressRing.Visibility = Visibility.Visible;
             UpdateDefinitionsIcon.Visibility = Visibility.Collapsed;
 
-            await Task.Run(() =>
-            {
-                var process = new Process
-                {
-                    StartInfo = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = "-NoProfile -ExecutionPolicy Bypass -Command \"Update-MpSignature\"",
-                        UseShellExecute = true,
-                        CreateNoWindow = false,
-                        WindowStyle = ProcessWindowStyle.Hidden
-                    }
-                };
-                process.Start();
-                process.WaitForExit();
-            }).ConfigureAwait(true);
+            await RunDefenderCommandAsync("-NoProfile -ExecutionPolicy Bypass -Command \"Update-MpSignature\"", _cancellationTokenSource?.Token ?? default);
 
             App.ShowNotification("SecurityPage_UpdateDefinitionsTitle".GetLocalized(), "SecurityPage_DefinitionsUpdated".GetLocalized(), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Success, 5000);
 

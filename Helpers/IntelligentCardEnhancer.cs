@@ -114,14 +114,6 @@ public static class IntelligentCardEnhancer
                 {
                     IntelligentOptimizationEngine.SetCachedState(tag, toggle.IsOn);
 
-                    // Save pre-apply backup
-                    if (toggle.IsOn)
-                    {
-                        var itemModel = IntelligentOptimizationEngine.GetItemByTag(tag);
-                        var details = itemModel?.TechnicalDetails ?? GetTechnicalDetailsForTag(tag);
-                        ItemRollbackService.SavePreApplyBackup(tag, false, details);
-                    }
-
                     // Refresh this card's controls
                     EnhanceToggleControl(page, toggle, tag);
 

@@ -154,6 +154,7 @@ public sealed partial class PackagesPage : Page
 
     private async Task LoadPackagesAsync()
     {
+        using var operation = OperationCancellationManager.BeginOperation(_cts.Token);
         _isLoading = true;
         SetPageBusy(true);
         SetListBusy(true);
@@ -332,6 +333,8 @@ public sealed partial class PackagesPage : Page
         // Snapshot the token now before any await so a later Refresh that
         // disposes the old CTS cannot cause ObjectDisposedException
         var token = _cts.Token;
+        using var operation = OperationCancellationManager.BeginOperation(token);
+        token = operation.Token;
         try
         {
             await LogHelper.Log("Starting background update check…");

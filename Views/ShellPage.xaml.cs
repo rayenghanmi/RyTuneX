@@ -32,7 +32,7 @@ public sealed partial class ShellPage : Page
 
         Current = this;
         LogHelper.Log("Initializing ShellPage");
-        NavigationFrame.CacheSize = 20;
+        NavigationFrame.CacheSize = 2;
         ViewModel.NavigationService.Frame = NavigationFrame;
         ViewModel.NavigationViewService.Initialize(NavigationViewControl);
         App.MainWindow.ExtendsContentIntoTitleBar = true;
@@ -60,6 +60,15 @@ public sealed partial class ShellPage : Page
             try
             {
                 await Task.Delay(1500);
+
+                try
+                {
+                    SystemUpdateHelper.CheckForSystemUpdate();
+                }
+                catch (Exception ex)
+                {
+                    _ = LogHelper.LogError($"System update check during shell startup failed: {ex.Message}");
+                }
 
                 var settings = ApplicationData.Current.LocalSettings.Values;
                 if (!settings.ContainsKey("FirstRun") || (bool)settings["FirstRun"])
@@ -408,7 +417,8 @@ public sealed partial class ShellPage : Page
                     InfoBarSeverity.Informational,
                     3000);
 
-                var appliedCount = await Task.Run(() => OptimizationOptions.ReapplyAllOptimizationsAsync());
+                using var operation = OperationCancellationManager.BeginOperation();
+                var appliedCount = await OptimizationOptions.ReapplyAllOptimizationsAsync(operation.Token);
 
                 string successMsg = string.Format(
                     "SystemUpdate_ReappliedSuccess".TryGetLocalized() ?? "Successfully re-applied {0} setting(s).",

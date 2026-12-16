@@ -3,6 +3,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Navigation;
 using Microsoft.Win32;
 using RyTuneX.Helpers;
+using RyTuneX.Services;
 using System.Diagnostics;
 using System.Net;
 using System.Net.NetworkInformation;
@@ -12,6 +13,8 @@ namespace RyTuneX.Views;
 
 public sealed partial class NetworkPage : Page
 {
+    private const string RegistryBaseKey = @"SOFTWARE\RyTuneX\Optimizations";
+
     public string[] DNSOptions { get; } =
     [
         "Automatic".GetLocalized(),
@@ -29,7 +32,6 @@ public sealed partial class NetworkPage : Page
 
     private string selectedInterfaceName = string.Empty;
     private string? _pendingScrollTarget;
-    private bool _isInitializing = false;
 
     public NetworkPage()
     {
@@ -56,18 +58,13 @@ public sealed partial class NetworkPage : Page
         await Task.Yield();
         try
         {
-            _isInitializing = true;
             await PopulateNetworkInterfacesAsync();
             DisplayNetworkInfo();
-            await InitializeNetworkOptimizationTogglesAsync();
+            await InitializeToggleSwitchesAsync();
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"NetworkPage init error: {ex.Message}");
-        }
-        finally
-        {
-            _isInitializing = false;
         }
 
         if (!string.IsNullOrEmpty(_pendingScrollTarget))
@@ -531,480 +528,107 @@ public sealed partial class NetworkPage : Page
         }
     }
 
-    private async Task InitializeNetworkOptimizationTogglesAsync()
+    private async Task InitializeToggleSwitchesAsync()
     {
+        _ = LogHelper.Log("Initializing Network toggle switches");
         try
         {
-            _ = LogHelper.Log("Initializing network optimization toggles");
+            var toggleSwitches = IntelligentCardEnhancer.GetAllToggleSwitches(this);
+            var tags = toggleSwitches
+                .Select(t => (t.Tag as string) ?? t.Name)
+                .Where(t => !string.IsNullOrEmpty(t))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToList();
 
-            // Network Throttling
-            bool throttlingDisabled = await Task.Run(() =>
+            var states = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+            var missingTags = new List<string>();
+
+            foreach (var tagName in tags)
             {
-                try
+                if (IntelligentOptimizationEngine.TryGetCachedState(tagName, out bool cached))
                 {
-                    using var key = Registry.LocalMachine.OpenSubKey(
-                        @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile");
-                    if (key == null) return false;
-                    var val = key.GetValue("NetworkThrottlingIndex");
-                    if (val is int intVal) return (uint)intVal == 0xFFFFFFFF;
-                    if (val is long longVal) return (ulong)longVal == 0xFFFFFFFF;
-                    return false;
-                }
-                catch { return false; }
-            });
-            NetworkThrottlingToggle.IsOn = throttlingDisabled;
-
-            // Nagle: check TcpAckFrequency on any interface subkey
-            bool nagleDisabled = await Task.Run(() =>
-            {
-                try
-                {
-                    using var interfacesKey = Registry.LocalMachine.OpenSubKey(
-                        @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces");
-                    if (interfacesKey == null) return false;
-                    foreach (var subKeyName in interfacesKey.GetSubKeyNames())
-                    {
-                        using var subKey = interfacesKey.OpenSubKey(subKeyName);
-                        if (subKey == null) continue;
-                        var val = subKey.GetValue("TcpAckFrequency");
-                        if (val is int v && v == 1) return true;
-                    }
-                    return false;
-                }
-                catch { return false; }
-            });
-            NagleToggle.IsOn = nagleDisabled;
-
-            // RSS, ECN, CTCP: parse netsh output directly without PowerShell overhead
-            var netshGlobalTask = RunNetshAsync("int tcp show global");
-            var netshSupplementalTask = RunNetshAsync("int tcp show supplemental");
-            await Task.WhenAll(netshGlobalTask, netshSupplementalTask);
-
-            var netshOutput = await netshGlobalTask;
-            var netshSupplemental = await netshSupplementalTask;
-
-            RSSToggle.IsOn = ParseNetshBoolValue(netshOutput, "Receive-Side Scaling State", "enabled");
-            ECNToggle.IsOn = ParseNetshBoolValue(netshOutput, "ECN Capability", "enabled");
-
-            bool isCTCP = ParseNetshStringValue(netshSupplemental, "Congestion Control Provider", "ctcp")
-                       || ParseNetshStringValue(netshOutput, "Congestion Control Provider", "ctcp")
-                       || ParseNetshStringValue(netshOutput, "Add-On Congestion Control Provider", "ctcp");
-
-            CongestionToggle.IsOn = isCTCP;
-
-            // IPv6: check DisabledComponents registry
-            bool ipv6Disabled = await Task.Run(() =>
-            {
-                try
-                {
-                    using var key = Registry.LocalMachine.OpenSubKey(
-                        @"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters");
-                    if (key == null) return false;
-                    var val = key.GetValue("DisabledComponents");
-                    if (val is int intVal) return (uint)intVal >= 0xFF;
-                    return false;
-                }
-                catch { return false; }
-            });
-            IPv6Toggle.IsOn = ipv6Disabled;
-
-            // P2P Delivery Optimization: check DODownloadMode
-            bool p2pDisabled = await Task.Run(() =>
-            {
-                try
-                {
-                    using var key = Registry.LocalMachine.OpenSubKey(
-                        @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization");
-                    if (key == null) return false;
-                    var val = key.GetValue("DODownloadMode");
-                    return val is int v && v == 0;
-                }
-                catch { return false; }
-            });
-            P2PDeliveryToggle.IsOn = p2pDisabled;
-
-            // Hotspot 2.0
-            bool hotspotDisabled = await Task.Run(() =>
-            {
-                try
-                {
-                    using var key = Registry.LocalMachine.OpenSubKey(
-                        @"SOFTWARE\Microsoft\WlanSvc\AnqpCache");
-                    if (key == null) return false;
-                    var val = key.GetValue("OsuRegistrationStatus");
-                    return val is int v && v == 0;
-                }
-                catch { return false; }
-            });
-            Hotspot20Toggle.IsOn = hotspotDisabled;
-
-            // NetBIOS over TCP/IP
-            bool netbiosDisabled = await Task.Run(() =>
-            {
-                try
-                {
-                    using var interfacesKey = Registry.LocalMachine.OpenSubKey(
-                        @"SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces");
-                    if (interfacesKey == null) return false;
-                    foreach (var subKeyName in interfacesKey.GetSubKeyNames())
-                    {
-                        using var subKey = interfacesKey.OpenSubKey(subKeyName);
-                        if (subKey == null) continue;
-                        var val = subKey.GetValue("NetbiosOptions");
-                        if (val is int v && v == 2) return true;
-                    }
-                    return false;
-                }
-                catch { return false; }
-            });
-            NetBIOSToggle.IsOn = netbiosDisabled;
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error initializing optimization toggles: {ex.Message}");
-        }
-    }
-
-    private static bool ParseNetshBoolValue(string output, string label, string expectedValue)
-    {
-        foreach (var line in output.Split('\n'))
-        {
-            if (line.Contains(label, StringComparison.OrdinalIgnoreCase))
-            {
-                var parts = line.Split(':');
-                if (parts.Length >= 2)
-                    return parts[1].Trim().StartsWith(expectedValue, StringComparison.OrdinalIgnoreCase);
-            }
-        }
-        return false;
-    }
-
-    private static bool ParseNetshStringValue(string output, string label, string expectedValue)
-        => ParseNetshBoolValue(output, label, expectedValue);
-
-    private static async Task<string> RunNetshAsync(string arguments)
-    {
-        return await Task.Run(async () =>
-        {
-            try
-            {
-                using var process = new System.Diagnostics.Process
-                {
-                    StartInfo = new System.Diagnostics.ProcessStartInfo
-                    {
-                        FileName = "netsh.exe",
-                        Arguments = arguments,
-                        UseShellExecute = false,
-                        RedirectStandardOutput = true,
-                        RedirectStandardError = true,
-                        CreateNoWindow = true
-                    }
-                };
-                process.Start();
-                var output = await process.StandardOutput.ReadToEndAsync().ConfigureAwait(false);
-                await process.WaitForExitAsync().ConfigureAwait(false);
-                return output.Trim();
-            }
-            catch
-            {
-                return string.Empty;
-            }
-        }).ConfigureAwait(false);
-    }
-
-    private static Task<string> RunNetshGlobalAsync() => RunNetshAsync("int tcp show global");
-
-    private async void NetworkThrottlingToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool disable = toggle.IsOn;
-            _ = LogHelper.Log($"Network throttling: {(disable ? "disabling" : "enabling")}");
-            await Task.Run(() =>
-            {
-                using var key = Registry.LocalMachine.OpenSubKey(
-                    @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile", writable: true);
-                if (key == null) return;
-                // 0xFFFFFFFF = disabled, 10 = default
-                key.SetValue("NetworkThrottlingIndex",
-                    disable ? unchecked((int)0xFFFFFFFF) : 10,
-                    RegistryValueKind.DWord);
-            });
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling network throttling: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void NagleToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool disable = toggle.IsOn;
-            _ = LogHelper.Log($"Nagle algorithm: {(disable ? "disabling" : "enabling")}");
-            await Task.Run(() =>
-            {
-                using var interfacesKey = Registry.LocalMachine.OpenSubKey(
-                    @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces", writable: true);
-                if (interfacesKey == null) return;
-                foreach (var subKeyName in interfacesKey.GetSubKeyNames())
-                {
-                    using var subKey = interfacesKey.OpenSubKey(subKeyName, writable: true);
-                    if (subKey == null) continue;
-                    if (disable)
-                    {
-                        // TcpAckFrequency=1 and TCPNoDelay=1 disables Nagle
-                        subKey.SetValue("TcpAckFrequency", 1, RegistryValueKind.DWord);
-                        subKey.SetValue("TCPNoDelay", 1, RegistryValueKind.DWord);
-                    }
-                    else
-                    {
-                        // Remove values to restore default
-                        try { subKey.DeleteValue("TcpAckFrequency", throwOnMissingValue: false); } catch { }
-                        try { subKey.DeleteValue("TCPNoDelay", throwOnMissingValue: false); } catch { }
-                    }
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling Nagle algorithm: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void RSSToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool enable = toggle.IsOn;
-            _ = LogHelper.Log($"RSS: {(enable ? "enabling" : "disabling")}");
-            await Task.Run(async () =>
-                await OptimizationOptions.StartInCmd(
-                    $"netsh int tcp set global rss={(enable ? "enabled" : "disabled")}"));
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling RSS: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void ECNToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool enable = toggle.IsOn;
-            _ = LogHelper.Log($"ECN: {(enable ? "enabling" : "disabling")}");
-            await Task.Run(async () =>
-                await OptimizationOptions.StartInCmd(
-                    $"netsh int tcp set global ecncapability={(enable ? "enabled" : "disabled")}"));
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling ECN: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void CongestionToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool enable = toggle.IsOn;
-            _ = LogHelper.Log($"CTCP: {(enable ? "enabling" : "disabling")}");
-            string provider = enable ? "ctcp" : "default";
-            string psProvider = enable ? "CTCP" : "Default";
-
-            await Task.Run(async () =>
-            {
-                int exitCode = await OptimizationOptions.StartInCmd(
-                    $"netsh int tcp set supplemental template=internet congestionprovider={provider}");
-                await OptimizationOptions.StartInCmd(
-                    $"netsh int tcp set supplemental template=custom congestionprovider={provider}");
-                await OptimizationOptions.StartInCmd(
-                    $"netsh int tcp set supplemental internet congestionprovider={provider}");
-
-                await OptimizationOptions.StartInCmd(
-                    $"powershell -NoProfile -ExecutionPolicy Bypass -Command \"Set-NetTCPSetting -SettingName Internet,InternetCustom -CongestionProvider {psProvider} -ErrorAction SilentlyContinue\"");
-
-                if (exitCode != 0)
-                {
-                    await OptimizationOptions.StartInCmd(
-                        $"netsh int tcp set global congestionprovider={provider}");
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling CTCP: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void IPv6Toggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool disable = toggle.IsOn;
-            _ = LogHelper.Log($"IPv6: {(disable ? "disabling" : "enabling")}");
-            await Task.Run(() =>
-            {
-                using var key = Registry.LocalMachine.OpenSubKey(
-                    @"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters", writable: true)
-                    ?? Registry.LocalMachine.CreateSubKey(
-                        @"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters");
-                // 0xFF = all IPv6 interfaces and loopback disabled, 0 = enabled
-                key?.SetValue("DisabledComponents", disable ? 0xFF : 0, RegistryValueKind.DWord);
-            });
-
-            if (disable)
-            {
-                App.ShowNotification("Network_ResetTCPIPWarningTitle".GetLocalized(), "Network_DisableIPv6.Description".GetLocalized(), Microsoft.UI.Xaml.Controls.InfoBarSeverity.Warning, 6000);
-            }
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling IPv6: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void P2PDeliveryToggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool disable = toggle.IsOn;
-            _ = LogHelper.Log($"P2P Delivery: {(disable ? "disabling" : "enabling")}");
-            await Task.Run(async () =>
-            {
-                if (disable)
-                    await OptimizationOptions.StartInCmd(
-                        "reg add \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization\" /v DODownloadMode /t REG_DWORD /d 0 /f");
-                else
-                    await OptimizationOptions.StartInCmd(
-                        "reg delete \"HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\DeliveryOptimization\" /v DODownloadMode /f");
-            });
-        }
-        catch (Exception ex)
-        {
-            _ = LogHelper.LogError($"Error toggling P2P Delivery: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
-        }
-    }
-
-    private async void Hotspot20Toggle_Toggled(object sender, RoutedEventArgs e)
-    {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
-        try
-        {
-            bool disable = toggle.IsOn;
-            _ = LogHelper.Log($"Hotspot 2.0: {(disable ? "disabling" : "enabling")}");
-            await Task.Run(async () =>
-            {
-                if (disable)
-                {
-                    await OptimizationOptions.StartInCmd(
-                        "reg add \"HKLM\\SOFTWARE\\Microsoft\\WlanSvc\\AnqpCache\" /v OsuRegistrationStatus /t REG_DWORD /d 0 /f");
-                    await OptimizationOptions.StartInCmd(
-                        "reg add \"HKLM\\SOFTWARE\\Microsoft\\WcmSvc\\wifinetworkmanager\\config\" /v AutoConnectAllowedOEM /t REG_DWORD /d 0 /f");
+                    states[tagName] = cached;
                 }
                 else
                 {
-                    await OptimizationOptions.StartInCmd(
-                        "reg delete \"HKLM\\SOFTWARE\\Microsoft\\WlanSvc\\AnqpCache\" /v OsuRegistrationStatus /f");
-                    await OptimizationOptions.StartInCmd(
-                        "reg delete \"HKLM\\SOFTWARE\\Microsoft\\WcmSvc\\wifinetworkmanager\\config\" /v AutoConnectAllowedOEM /f");
+                    missingTags.Add(tagName);
                 }
-            });
+            }
+
+            if (missingTags.Count > 0)
+            {
+                var detected = await Task.Run(() =>
+                {
+                    var dict = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+                    var regView = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+                        ? RegistryView.Registry64
+                        : RegistryView.Default;
+                    using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, regView);
+                    using var key = baseKey.CreateSubKey(RegistryBaseKey);
+
+                    foreach (var tagName in missingTags)
+                    {
+                        var liveState = SystemStateDetector.DetectState(tagName);
+                        bool targetState;
+                        if (liveState.HasValue)
+                        {
+                            targetState = liveState.Value;
+                            try { key?.SetValue(tagName, targetState ? 1 : 0, RegistryValueKind.DWord); } catch { }
+                        }
+                        else
+                        {
+                            targetState = key != null && key.GetValue(tagName) is int state && state == 1;
+                        }
+
+                        IntelligentOptimizationEngine.SetCachedState(tagName, targetState);
+                        dict[tagName] = targetState;
+                    }
+
+                    return dict;
+                });
+
+                foreach (var kvp in detected)
+                {
+                    states[kvp.Key] = kvp.Value;
+                }
+            }
+
+            foreach (var toggleSwitch in toggleSwitches)
+            {
+                var tagName = (toggleSwitch.Tag as string) ?? toggleSwitch.Name;
+                if (states.TryGetValue(tagName, out bool targetState))
+                {
+                    IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, targetState);
+                }
+
+                toggleSwitch.Toggled -= ToggleSwitch_Toggled;
+                toggleSwitch.Toggled += ToggleSwitch_Toggled;
+            }
         }
         catch (Exception ex)
         {
-            _ = LogHelper.LogError($"Error toggling Hotspot 2.0: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
+            _ = LogHelper.LogError($"Error initializing toggle switches: {ex.Message}\nStack Trace: {ex.StackTrace}");
         }
     }
 
-    private async void NetBIOSToggle_Toggled(object sender, RoutedEventArgs e)
+    private async void ToggleSwitch_Toggled(object sender, RoutedEventArgs e)
     {
-        if (_isInitializing) return;
-        var toggle = (ToggleSwitch)sender;
-        toggle.IsEnabled = false;
         try
         {
-            bool disable = toggle.IsOn;
-            _ = LogHelper.Log($"NetBIOS: {(disable ? "disabling" : "enabling")}");
-            await Task.Run(() =>
+            var toggleSwitch = (ToggleSwitch)sender;
+            if (IntelligentCardEnhancer.IsSuppressed(toggleSwitch))
             {
-                using var interfacesKey = Registry.LocalMachine.OpenSubKey(
-                    @"SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces", writable: true);
-                if (interfacesKey == null) return;
-                foreach (var subKeyName in interfacesKey.GetSubKeyNames())
-                {
-                    using var subKey = interfacesKey.OpenSubKey(subKeyName, writable: true);
-                    if (subKey == null) continue;
-                    // 0 = default (use DHCP), 1 = enabled, 2 = disabled
-                    subKey.SetValue("NetbiosOptions", disable ? 2 : 0, RegistryValueKind.DWord);
-                }
-            });
+                return;
+            }
+
+            var tagName = (toggleSwitch.Tag as string) ?? toggleSwitch.Name;
+            _ = LogHelper.Log($"ToggleSwitch Tag: {tagName}, IsOn: {toggleSwitch.IsOn}");
+            IntelligentOptimizationEngine.SetCachedState(tagName, toggleSwitch.IsOn);
+            await OptimizationOptions.XamlSwitchesAsync(toggleSwitch);
         }
         catch (Exception ex)
         {
-            _ = LogHelper.LogError($"Error toggling NetBIOS: {ex.Message}");
-        }
-        finally
-        {
-            toggle.IsEnabled = true;
+            _ = LogHelper.LogError(ex.Message);
         }
     }
-
 }

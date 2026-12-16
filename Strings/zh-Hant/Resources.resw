@@ -3375,7 +3375,7 @@ Windows 更新通常會將系統最佳化調整重設為預設值。
     <value>網路快取</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>DNS 解析器快取與 Winsock 目錄重設</value>
+    <value>清除 DNS 解析器快取</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>資源回收筒</value>

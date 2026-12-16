@@ -2,6 +2,31 @@
 
 All notable changes to this branch will be documented in this file.
 
+## 1.8.1 - Released
+
+### Added
+
+- Added 15-minute default timeouts and cancellation support to shared command execution; timeout handling requests termination of process trees.
+- Registered package catalog and update checks, Defender scans and signature updates, settings reapply and revert, CompactOS operations, Deep Clean, and active stress tests with the close-app cancellation manager.
+- Ran Security page status checks concurrently and combined antivirus details and signature date retrieval into one PowerShell call; the Refresh button now shows a loading indicator while checks run.
+
+### Fixes
+
+- Classified Telemetry Services and Compatibility Assistant changes as `Caution` and excluded them from automatic presets.
+- Fixed Windows update detection running after the shell's one-time startup prompt check, which prevented the re-apply prompt from appearing.
+- Fixed Deep Clean restoring selected services to their original running or stopped states.
+- Fixed Deep Clean reporting success after delete or shell-command failures.
+
+### Changes
+
+- Captured and restored the original startup and running states of affected services when toggles are reversed or rolled back.
+- Limited browser cleanup to known cache directories; it no longer removes browser Service Worker or Edge WebView profile data.
+- Limited the Network Cache cleanup to flushing DNS; Winsock reset remains available as a separate network operation.
+- Made PowerShell command failures return actionable errors instead of treating empty output as success.
+- Restored a toggle's saved, cached, and displayed state when applying it fails or is cancelled.
+- Reported indeterminate Security status checks as `Unknown` and showed a warning shield instead of reporting them as disabled.
+- Added timeout, cancellation, process termination, and exit-code handling to CompactOS commands.
+
 ## 1.8.0 - Released
 
 ### Added

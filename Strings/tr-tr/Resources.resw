@@ -3379,7 +3379,7 @@ RyTuneX'in kayıtlı tüm ayarları yeniden uygulamasını ister misiniz (Toplam
     <value>Ağ Önbelleği</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>DNS çözümleyici önbelleği ve Winsock kataloğu sıfırlama</value>
+    <value>DNS çözümleyici önbelleğini temizleme</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Geri Dönüşüm Kutusu</value>

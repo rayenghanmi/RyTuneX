@@ -61,7 +61,20 @@ public sealed class StressEngine : IDisposable
 
     private readonly List<PerformanceCounter> _gpuCounters = new();
     private DateTime _lastGpuCounterScan = DateTime.MinValue;
+    private IntPtr _hNvml = IntPtr.Zero;
     private IntPtr _nvmlDevice = IntPtr.Zero;
+
+    private delegate int NvmlInitDelegate();
+    private delegate int NvmlDeviceGetHandleByIndexDelegate(uint index, out IntPtr device);
+    private delegate int NvmlDeviceGetUtilizationRatesDelegate(IntPtr device, out NVML_UTILIZATION rates);
+    private delegate int NvmlDeviceGetTemperatureDelegate(IntPtr device, int sensorType, out uint temp);
+    private delegate int NvmlShutdownDelegate();
+
+    private NvmlInitDelegate? _nvmlInit;
+    private NvmlDeviceGetHandleByIndexDelegate? _nvmlDeviceGetHandle;
+    private NvmlDeviceGetUtilizationRatesDelegate? _nvmlGetUtilizationRates;
+    private NvmlDeviceGetTemperatureDelegate? _nvmlGetTemperature;
+    private NvmlShutdownDelegate? _nvmlShutdown;
     private bool _nvmlInitialized;
     private bool _nvmlAttempted;
     private string _vramDisplay = "--";
@@ -104,6 +117,8 @@ public sealed class StressEngine : IDisposable
         _gpuThread = null;
         _gpuCts?.Dispose();
         _gpuCts = null;
+
+        ShutdownNvml();
 
         RaiseGpuStopped();
     }
@@ -672,21 +687,33 @@ public sealed class StressEngine : IDisposable
         try
         {
             var nvmlPath = Path.Combine(Environment.SystemDirectory, "nvml.dll");
-            if (File.Exists(nvmlPath))
+            if (!File.Exists(nvmlPath)) return;
+
+            if (NativeLibrary.TryLoad(nvmlPath, out _hNvml) && _hNvml != IntPtr.Zero)
             {
-                if (nvmlInit_v2() == 0)
+                if (NativeLibrary.TryGetExport(_hNvml, "nvmlInit_v2", out var pInit) &&
+                    NativeLibrary.TryGetExport(_hNvml, "nvmlDeviceGetHandleByIndex_v2", out var pHandle) &&
+                    NativeLibrary.TryGetExport(_hNvml, "nvmlDeviceGetUtilizationRates", out var pRates) &&
+                    NativeLibrary.TryGetExport(_hNvml, "nvmlDeviceGetTemperature", out var pTemp) &&
+                    NativeLibrary.TryGetExport(_hNvml, "nvmlShutdown", out var pShut))
                 {
-                    if (nvmlDeviceGetHandleByIndex_v2(0, out _nvmlDevice) == 0)
+                    _nvmlInit = Marshal.GetDelegateForFunctionPointer<NvmlInitDelegate>(pInit);
+                    _nvmlDeviceGetHandle = Marshal.GetDelegateForFunctionPointer<NvmlDeviceGetHandleByIndexDelegate>(pHandle);
+                    _nvmlGetUtilizationRates = Marshal.GetDelegateForFunctionPointer<NvmlDeviceGetUtilizationRatesDelegate>(pRates);
+                    _nvmlGetTemperature = Marshal.GetDelegateForFunctionPointer<NvmlDeviceGetTemperatureDelegate>(pTemp);
+                    _nvmlShutdown = Marshal.GetDelegateForFunctionPointer<NvmlShutdownDelegate>(pShut);
+
+                    if (_nvmlInit() == 0 && _nvmlDeviceGetHandle(0, out _nvmlDevice) == 0)
                     {
                         _nvmlInitialized = true;
-                        LogHelper.Log("[StressEngine] Hardware NVML telemetry successfully connected.");
+                        _ = LogHelper.Log("[StressEngine] Hardware NVML telemetry successfully connected.");
                     }
                 }
             }
         }
         catch (Exception ex)
         {
-            LogHelper.LogWarning($"[StressEngine] NVML init notice: {ex.Message}");
+            _ = LogHelper.LogWarning($"[StressEngine] NVML init notice: {ex.Message}");
         }
     }
 
@@ -694,24 +721,40 @@ public sealed class StressEngine : IDisposable
     {
         if (_nvmlInitialized)
         {
-            try { nvmlShutdown(); } catch { }
+            try { _nvmlShutdown?.Invoke(); } catch { }
             _nvmlInitialized = false;
             _nvmlDevice = IntPtr.Zero;
         }
+
+        if (_hNvml != IntPtr.Zero)
+        {
+            try { NativeLibrary.Free(_hNvml); } catch { }
+            _hNvml = IntPtr.Zero;
+        }
+
+        _nvmlAttempted = false;
+        _nvmlInit = null;
+        _nvmlDeviceGetHandle = null;
+        _nvmlGetUtilizationRates = null;
+        _nvmlGetTemperature = null;
+        _nvmlShutdown = null;
     }
 
     public float GetGpuUsage(out uint gpuTemp)
     {
         gpuTemp = 0;
-        if (!_nvmlAttempted) TryInitNvml();
+        if (_gpuRunning && !_nvmlAttempted) TryInitNvml();
 
         if (_nvmlInitialized && _nvmlDevice != IntPtr.Zero)
         {
             try
             {
-                if (nvmlDeviceGetUtilizationRates(_nvmlDevice, out var rates) == 0)
+                if (_nvmlGetUtilizationRates != null && _nvmlGetUtilizationRates(_nvmlDevice, out var rates) == 0)
                 {
-                    _ = nvmlDeviceGetTemperature(_nvmlDevice, 0, out gpuTemp);
+                    if (_nvmlGetTemperature != null)
+                    {
+                        _ = _nvmlGetTemperature(_nvmlDevice, 0, out gpuTemp);
+                    }
                     return rates.gpu;
                 }
             }
@@ -873,20 +916,7 @@ public sealed class StressEngine : IDisposable
         public MEMORYSTATUSEX() { dwLength = (uint)Marshal.SizeOf(typeof(MEMORYSTATUSEX)); dwMemoryLoad = 0; ullTotalPhys = 0; ullAvailPhys = 0; ullTotalPageFile = 0; ullAvailPageFile = 0; ullTotalVirtual = 0; ullAvailVirtual = 0; ullAvailExtendedVirtual = 0; }
     }
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlInit_v2")]
-    private static extern int nvmlInit_v2();
 
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetHandleByIndex_v2")]
-    private static extern int nvmlDeviceGetHandleByIndex_v2(uint index, out IntPtr device);
-
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetUtilizationRates")]
-    private static extern int nvmlDeviceGetUtilizationRates(IntPtr device, out NVML_UTILIZATION rates);
-
-    [DllImport("nvml.dll", EntryPoint = "nvmlDeviceGetTemperature")]
-    private static extern int nvmlDeviceGetTemperature(IntPtr device, int sensorType, out uint temp);
-
-    [DllImport("nvml.dll", EntryPoint = "nvmlShutdown")]
-    private static extern int nvmlShutdown();
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NVML_UTILIZATION

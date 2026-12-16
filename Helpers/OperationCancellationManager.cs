@@ -37,6 +37,15 @@ internal static class OperationCancellationManager
 
     public static int Count => _ctsMap.Count;
 
+    public static RegisteredOperation BeginOperation(CancellationToken parentToken = default)
+    {
+        var cts = parentToken.CanBeCanceled
+            ? CancellationTokenSource.CreateLinkedTokenSource(parentToken)
+            : new CancellationTokenSource();
+        var id = Register(cts);
+        return new RegisteredOperation(id, cts);
+    }
+
     // Explicitly mark that a critical operation is in progress
     public static void EnterOperation()
     {
@@ -58,7 +67,7 @@ internal static class OperationCancellationManager
         var hasTimeout = timeout.HasValue;
         var to = timeout ?? TimeSpan.Zero;
 
-        while (_ctsMap.Count > 0 || OptimizationOptions.HasPendingToggleOperations)
+        while (_ctsMap.Count > 0 || HasExplicitOperations || OptimizationOptions.HasPendingToggleOperations)
         {
             if (hasTimeout && sw.Elapsed >= to)
                 break;
@@ -66,6 +75,32 @@ internal static class OperationCancellationManager
             await Task.Delay(250).ConfigureAwait(false);
         }
 
-        return _ctsMap.Count == 0 && !OptimizationOptions.HasPendingToggleOperations;
+        return _ctsMap.Count == 0 && !HasExplicitOperations && !OptimizationOptions.HasPendingToggleOperations;
+    }
+}
+
+internal sealed class RegisteredOperation : IDisposable
+{
+    private Guid? _registrationId;
+    private CancellationTokenSource? _cts;
+
+    internal RegisteredOperation(Guid registrationId, CancellationTokenSource cts)
+    {
+        _registrationId = registrationId;
+        _cts = cts;
+    }
+
+    public CancellationToken Token => _cts?.Token ?? CancellationToken.None;
+
+    public void Dispose()
+    {
+        if (_registrationId is Guid registrationId)
+        {
+            OperationCancellationManager.Unregister(registrationId);
+            _registrationId = null;
+        }
+
+        _cts?.Dispose();
+        _cts = null;
     }
 }

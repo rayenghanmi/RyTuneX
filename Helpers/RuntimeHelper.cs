@@ -30,11 +30,11 @@ public class RuntimeHelper
         try
         {
             var version = typeof(RuntimeHelper).Assembly.GetName().Version;
-            _versionDescription = version != null ? $"{version.Major}.{version.Minor}.{version.Build}" : "1.8.0";
+            _versionDescription = version != null ? $"{version.Major}.{version.Minor}.{version.Build}" : "1.8.1";
         }
         catch
         {
-            _versionDescription = "1.8.0";
+            _versionDescription = "1.8.1";
         }
 
         return _versionDescription;

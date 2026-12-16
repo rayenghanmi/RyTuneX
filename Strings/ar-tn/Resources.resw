@@ -3379,7 +3379,7 @@
     <value>ذاكرة الشبكة</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>ذاكرة محلل DNS وإعادة تعيين كتالوج Winsock</value>
+    <value>مسح ذاكرة محلل DNS المؤقتة</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>سلة المحذوفات</value>

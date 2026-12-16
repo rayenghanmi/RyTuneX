@@ -18,8 +18,13 @@
                             VerticalAlignment="Top">
                         <Button.Content>
                             <StackPanel Orientation="Horizontal" Spacing="6">
-                                <FontIcon Glyph="&#xE72C;" FontSize="14"/>
+                                <FontIcon x:Name="RefreshIcon" Glyph="&#xE72C;" FontSize="14"/>
                                 <TextBlock x:Uid="SecurityPage_RefreshButton"/>
+                                <ProgressRing x:Name="RefreshProgressRing"
+                                              Width="16"
+                                              Height="16"
+                                              IsActive="False"
+                                              Visibility="Collapsed"/>
                             </StackPanel>
                         </Button.Content>
                     </Button>

@@ -3379,7 +3379,7 @@ Las actualizaciones de Windows suelen restablecer los ajustes del sistema a sus 
     <value>Caché de red</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>Caché del resolver DNS y restablecimiento del catálogo Winsock</value>
+    <value>Vaciar la caché del resolver DNS</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Papelera de reciclaje</value>

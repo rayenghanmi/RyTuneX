@@ -265,16 +265,9 @@ public partial class App : Application
                 {
                     await Task.Delay(2500);
 
-                    try
-                    {
-                        SystemUpdateHelper.CheckForSystemUpdate();
-                    }
-                    catch (Exception ex)
-                    {
-                        _ = LogHelper.LogError($"System update check during launch failed: {ex.Message}");
-                    }
-
                     StartSystemStateSync();
+                    await Task.Delay(2000).ConfigureAwait(false);
+                    MemoryHelper.TrimWorkingSet();
                 }
                 catch (Exception ex)
                 {

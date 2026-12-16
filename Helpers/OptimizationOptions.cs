@@ -32,6 +32,11 @@ public class AppInfo : Tuple<string, string, bool>
 
 internal partial class OptimizationOptions
 {
+    private static readonly TimeSpan DefaultProcessTimeout = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan ProcessTerminationTimeout = TimeSpan.FromSeconds(10);
+
+    private readonly record struct ProcessResult(string StandardOutput, string StandardError, int ExitCode);
+
     // Queueing to serialize toggle operations
     private static readonly SemaphoreSlim _toggleQueueLock = new(1, 1);
     private static readonly ConcurrentQueue<Func<CancellationToken, Task>> _toggleQueue = new();
@@ -374,9 +379,14 @@ internal partial class OptimizationOptions
         _ = LogHelper.Log($"Uninstall string for {appName}: {uninstallString}");
 
         var exitCode = await StartInCmd(uninstallString).ConfigureAwait(false);
-        if (exitCode != 0)
+        if (exitCode is 3010 or 1641)
+        {
+            _ = LogHelper.LogWarning($"Uninstall of Win32 app '{appName}' completed with reboot-required exit code {exitCode}.");
+        }
+        else if (exitCode != 0)
         {
             _ = LogHelper.LogWarning($"Uninstall of Win32 app '{appName}' exited with code {exitCode}.");
+            throw new InvalidOperationException($"Uninstaller for '{appName}' exited with code {exitCode}.");
         }
     }
 
@@ -389,7 +399,11 @@ internal partial class OptimizationOptions
         {
             var scriptFilePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Assets", "RemoveEdge.ps1");
             var cmdCommand = $"powershell.exe -ExecutionPolicy Bypass -File \"{scriptFilePath}\" -UninstallEdge -RemoveEdgeData -NonInteractive";
-            await StartInCmd(cmdCommand).ConfigureAwait(false);
+            var exitCode = await StartInCmd(cmdCommand).ConfigureAwait(false);
+            if (exitCode != 0)
+            {
+                throw new InvalidOperationException($"Edge removal script exited with code {exitCode}.");
+            }
             return;
         }
 
@@ -461,6 +475,7 @@ internal partial class OptimizationOptions
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Fallback PowerShell cleanup error for {packageId}: {ex.Message}");
+            throw new InvalidOperationException($"Failed to complete package removal for '{appName}'.", ex);
         }
     }
 
@@ -687,7 +702,74 @@ internal partial class OptimizationOptions
         return m.Success ? int.Parse(m.Groups[1].Value) : 100;
     }
 
-    internal static async Task<int> StartInCmd(string command)
+    private static async Task<ProcessResult> RunProcessAsync(
+        Process process,
+        string operation,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        using var registeredOperation = OperationCancellationManager.BeginOperation(cancellationToken);
+        cancellationToken = registeredOperation.Token;
+        if (!process.Start())
+        {
+            throw new InvalidOperationException($"Failed to start {operation}.");
+        }
+
+        var standardOutputTask = process.StartInfo.RedirectStandardOutput
+            ? process.StandardOutput.ReadToEndAsync()
+            : Task.FromResult(string.Empty);
+        var standardErrorTask = process.StartInfo.RedirectStandardError
+            ? process.StandardError.ReadToEndAsync()
+            : Task.FromResult(string.Empty);
+        var effectiveTimeout = timeout ?? DefaultProcessTimeout;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(effectiveTimeout);
+
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException ex)
+        {
+            var timedOut = !cancellationToken.IsCancellationRequested;
+            if (!process.HasExited)
+            {
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception killException)
+                {
+                    _ = LogHelper.LogWarning($"Could not terminate {operation} after cancellation: {killException.Message}");
+                }
+            }
+
+            using (var terminationCts = new CancellationTokenSource(ProcessTerminationTimeout))
+            {
+                try { await process.WaitForExitAsync(terminationCts.Token).ConfigureAwait(false); }
+                catch (Exception waitException) { _ = LogHelper.LogWarning($"Could not wait for {operation} to exit after termination: {waitException.Message}"); }
+            }
+
+            try { await Task.WhenAll(standardOutputTask, standardErrorTask).WaitAsync(ProcessTerminationTimeout).ConfigureAwait(false); }
+            catch { }
+
+            if (!timedOut)
+            {
+                throw;
+            }
+
+            throw new TimeoutException($"{operation} exceeded the {effectiveTimeout.TotalMinutes:0.#}-minute timeout; process termination was requested.", ex);
+        }
+
+        await Task.WhenAll(standardOutputTask, standardErrorTask).ConfigureAwait(false);
+        return new ProcessResult(standardOutputTask.Result, standardErrorTask.Result, process.ExitCode);
+    }
+
+    internal static async Task<int> StartInCmd(
+        string command,
+        CancellationToken cancellationToken = default,
+        TimeSpan? timeout = null)
     {
         try
         {
@@ -708,20 +790,14 @@ internal partial class OptimizationOptions
                 }
             };
 
-            process.Start();
+            var result = await RunProcessAsync(process, "Command Prompt command", timeout, cancellationToken).ConfigureAwait(false);
 
-            var stdErrTask = process.StandardError.ReadToEndAsync();
-
-            await process.WaitForExitAsync().ConfigureAwait(false);
-
-            var errorOutput = await stdErrTask.ConfigureAwait(false);
-
-            if (process.ExitCode != 0)
+            if (result.ExitCode != 0)
             {
-                _ = LogHelper.LogError($"Command failed (exit {process.ExitCode})\n{errorOutput}");
+                _ = LogHelper.LogError($"Command failed (exit {result.ExitCode})\n{result.StandardError}");
             }
 
-            return process.ExitCode;
+            return result.ExitCode;
         }
         catch (Exception ex)
         {
@@ -730,18 +806,22 @@ internal partial class OptimizationOptions
         }
     }
 
-    internal static async Task<string> RunPowerShell(string command)
+    internal static async Task<string> RunPowerShell(
+        string command,
+        CancellationToken cancellationToken = default,
+        TimeSpan? timeout = null)
     {
         var psPath = Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
                 ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "SysNative", "WindowsPowerShell", "v1.0", "powershell.exe")
                 : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
 
+        var script = "$ErrorActionPreference = 'Stop'; try { & { " + command + " } } catch { [Console]::Error.WriteLine($_); exit 1 }";
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
             {
                 FileName = psPath,
-                Arguments = $"-NoProfile -NonInteractive -Command \"{command}\"",
+                Arguments = $"-NoProfile -NonInteractive -Command \"{script}\"",
                 UseShellExecute = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError = true,
@@ -749,17 +829,23 @@ internal partial class OptimizationOptions
             }
         };
 
-        process.Start();
-        var outputTask = process.StandardOutput.ReadToEndAsync();
-        var errorTask = process.StandardError.ReadToEndAsync();
-        await process.WaitForExitAsync().ConfigureAwait(false);
-        var output = await outputTask.ConfigureAwait(false);
-        await errorTask.ConfigureAwait(false); // drain stderr to prevent deadlock
-        return output.Trim();
+        var result = await RunProcessAsync(process, "PowerShell command", timeout, cancellationToken).ConfigureAwait(false);
+        if (result.ExitCode != 0)
+        {
+            var error = result.StandardError.Trim();
+            throw new InvalidOperationException(
+                string.IsNullOrWhiteSpace(error)
+                    ? $"PowerShell command failed with exit code {result.ExitCode}."
+                    : $"PowerShell command failed with exit code {result.ExitCode}: {error}");
+        }
+
+        return result.StandardOutput.Trim();
     }
 
-    public static async Task RevertAllChanges()
+    public static async Task RevertAllChanges(CancellationToken cancellationToken = default)
     {
+        using var operation = OperationCancellationManager.BeginOperation(cancellationToken);
+        cancellationToken = operation.Token;
         try
         {
             // Get all toggle switches that have been applied (saved state == 1)
@@ -775,6 +861,7 @@ internal partial class OptimizationOptions
 
                 foreach (var valueName in valueNames)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
                         // Handle Windows Updates mode separately
@@ -791,11 +878,13 @@ internal partial class OptimizationOptions
                         var savedState = rytunexKey.GetValue(valueName);
                         if (savedState is int state && state == 1)
                         {
-                            await ExecuteToggleActionAsync(valueName, false, CancellationToken.None).ConfigureAwait(false);
+                            await ExecuteToggleActionAsync(valueName, false, cancellationToken).ConfigureAwait(false);
+                            await ItemRollbackService.RestoreServiceStatesAsync(valueName).ConfigureAwait(false);
                         }
                     }
                     catch (Exception itemEx)
                     {
+                        if (itemEx is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
                         // Log individual toggle revert failure but continue with remaining items
                         _ = LogHelper.LogError($"RevertAllChanges: Failed to revert '{valueName}': {itemEx.Message}");
                     }
@@ -804,6 +893,7 @@ internal partial class OptimizationOptions
         }
         catch (Exception ex)
         {
+            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
             _ = LogHelper.LogError($"RevertAllChanges: {ex.Message}\n Stack Trace: {ex.StackTrace}");
         }
     }
@@ -920,6 +1010,26 @@ internal partial class OptimizationOptions
     {
         if (toggleSwitch == null || toggleSwitch.Tag == null) return;
 
+        var tag = toggleSwitch.Tag.ToString();
+        if (string.IsNullOrWhiteSpace(tag)) return;
+
+        var isOn = toggleSwitch.IsOn;
+
+        if (isOn)
+        {
+            var technicalDetails = IntelligentOptimizationEngine.GetItemByTag(tag)?.TechnicalDetails ?? string.Empty;
+            var backupSaved = ItemRollbackService.SavePreApplyBackup(tag, false, technicalDetails);
+            if (!backupSaved && ItemRollbackService.RequiresServiceSnapshot(tag))
+            {
+                _ = LogHelper.LogError($"The service rollback snapshot for '{tag}' could not be saved; the optimization was not applied.");
+                IntelligentOptimizationEngine.SetCachedState(tag, false);
+                IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, false);
+                return;
+            }
+        }
+
+        object? previousState = null;
+        var hadPreviousState = false;
         // Save the state to RyTuneX registry first (64-bit registry with 32-bit app)
         try
         {
@@ -928,18 +1038,54 @@ internal partial class OptimizationOptions
                     ? RegistryView.Registry64
                     : RegistryView.Default).CreateSubKey(RegistryBaseKey);
 
-            key?.SetValue((string)toggleSwitch.Tag, toggleSwitch.IsOn ? 1 : 0, RegistryValueKind.DWord);
+            if (key == null) throw new InvalidOperationException("Could not open RyTuneX optimization settings.");
+            previousState = key.GetValue(tag);
+            hadPreviousState = key.GetValueNames().Contains(tag, StringComparer.OrdinalIgnoreCase);
+            key.SetValue(tag, isOn ? 1 : 0, RegistryValueKind.DWord);
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Error saving registry state: {ex.Message}");
+            IntelligentOptimizationEngine.SetCachedState(tag, !isOn);
+            toggleSwitch.DispatcherQueue.TryEnqueue(() => IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, !isOn));
+            return;
         }
 
         // Enqueue the work so operations are serialized
-        var tag = toggleSwitch.Tag.ToString();
-        var isOn = toggleSwitch.IsOn;
+        _toggleQueue.Enqueue(async ct =>
+        {
+            try
+            {
+                await ExecuteToggleActionAsync(tag, isOn, ct).ConfigureAwait(false);
+                if (!isOn)
+                    await ItemRollbackService.RestoreServiceStatesAsync(tag).ConfigureAwait(false);
+            }
+            catch
+            {
+                try
+                {
+                    using var key = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,
+                        Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+                            ? RegistryView.Registry64
+                            : RegistryView.Default).CreateSubKey(RegistryBaseKey);
+                    if (key != null)
+                    {
+                        if (hadPreviousState) key.SetValue(tag, previousState!);
+                        else key.DeleteValue(tag, throwOnMissingValue: false);
+                    }
+                }
+                catch (Exception rollbackException)
+                {
+                    _ = LogHelper.LogError($"Failed to restore saved state for '{tag}': {rollbackException.Message}");
+                }
 
-        _toggleQueue.Enqueue(ct => ExecuteToggleActionAsync(tag, isOn, ct));
+                try { await ItemRollbackService.RestoreServiceStatesAsync(tag).ConfigureAwait(false); }
+                catch (Exception rollbackException) { _ = LogHelper.LogWarning($"Could not restore service states for '{tag}': {rollbackException.Message}"); }
+                IntelligentOptimizationEngine.SetCachedState(tag, !isOn);
+                toggleSwitch.DispatcherQueue.TryEnqueue(() => IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, !isOn));
+                throw;
+            }
+        });
 
         // Try to process the queue (fire-and-forget safe runner)
         _ = Task.Run(() => ProcessToggleQueueAsync(_toggleCts.Token));
@@ -1580,6 +1726,51 @@ internal partial class OptimizationOptions
             case "CopyFilePath":
                 if (isOn) await OptimizeSystemHelper.AddCopyFilePath().ConfigureAwait(false);
                 else await OptimizeSystemHelper.RemoveCopyFilePath().ConfigureAwait(false);
+                break;
+
+            case "NetworkThrottling":
+                if (isOn) await OptimizeSystemHelper.DisableNetworkThrottling().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableNetworkThrottling().ConfigureAwait(false);
+                break;
+
+            case "Nagle":
+                if (isOn) await OptimizeSystemHelper.DisableNagle().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableNagle().ConfigureAwait(false);
+                break;
+
+            case "RSS":
+                if (isOn) await OptimizeSystemHelper.EnableRSS().ConfigureAwait(false);
+                else await OptimizeSystemHelper.DisableRSS().ConfigureAwait(false);
+                break;
+
+            case "ECN":
+                if (isOn) await OptimizeSystemHelper.EnableECN().ConfigureAwait(false);
+                else await OptimizeSystemHelper.DisableECN().ConfigureAwait(false);
+                break;
+
+            case "Congestion":
+                if (isOn) await OptimizeSystemHelper.EnableCTCP().ConfigureAwait(false);
+                else await OptimizeSystemHelper.DisableCTCP().ConfigureAwait(false);
+                break;
+
+            case "IPv6":
+                if (isOn) await OptimizeSystemHelper.DisableIPv6().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableIPv6().ConfigureAwait(false);
+                break;
+
+            case "P2PDelivery":
+                if (isOn) await OptimizeSystemHelper.DisableP2PDelivery().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableP2PDelivery().ConfigureAwait(false);
+                break;
+
+            case "Hotspot20":
+                if (isOn) await OptimizeSystemHelper.DisableHotspot20().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableHotspot20().ConfigureAwait(false);
+                break;
+
+            case "NetBIOS":
+                if (isOn) await OptimizeSystemHelper.DisableNetBIOS().ConfigureAwait(false);
+                else await OptimizeSystemHelper.EnableNetBIOS().ConfigureAwait(false);
                 break;
 
             default:

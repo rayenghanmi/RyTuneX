@@ -3379,7 +3379,7 @@ RyTuneX에 저장된 모든 설정을 다시 적용하시겠습니까(총 {2}개
     <value>네트워크 캐시</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>DNS 확인자 캐시 및 Winsock 카탈로그 재설정</value>
+    <value>DNS 확인자 캐시 지우기</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>휴지통</value>

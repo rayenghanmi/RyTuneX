@@ -3379,7 +3379,7 @@ Deseja que o RyTuneX reaplique todas as configurações salvas ({2} no total: {3
     <value>Cache de Rede</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>Cache do resolvedor DNS e redefinição do catálogo Winsock</value>
+    <value>Limpar o cache do resolvedor DNS</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Lixeira</value>

@@ -3379,7 +3379,7 @@ Voulez-vous que RyTuneX réapplique tous vos paramètres enregistrés ({2} au to
     <value>Cache réseau</value>
   </data>
   <data name="DeepClean_Cat_NetworkCache_Desc" xml:space="preserve">
-    <value>Cache du résolveur DNS et réinitialisation du catalogue Winsock</value>
+    <value>Vider le cache du résolveur DNS</value>
   </data>
   <data name="DeepClean_Cat_RecycleBin" xml:space="preserve">
     <value>Corbeille</value>

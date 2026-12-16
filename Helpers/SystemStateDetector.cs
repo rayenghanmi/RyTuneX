@@ -619,6 +619,37 @@ internal static class SystemStateDetector
 
             "CopyFilePath" => null, // shell handler, fall back to stored
 
+            "NetworkThrottling" => DwordEquals(RegistryHive.LocalMachine,
+                @"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile",
+                "NetworkThrottlingIndex", unchecked((int)0xFFFFFFFF)),
+
+            "Nagle" => AnySubKeyDwordEquals(
+                @"SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces",
+                "TcpAckFrequency", 1),
+
+            "RSS" => NetshBoolEquals("int tcp show global", "Receive-Side Scaling State", "enabled"),
+
+            "ECN" => NetshBoolEquals("int tcp show global", "ECN Capability", "enabled"),
+
+            "Congestion" => AnyNetshStringEquals("ctcp",
+                ("int tcp show supplemental", "Congestion Control Provider"),
+                ("int tcp show global", "Congestion Control Provider"),
+                ("int tcp show global", "Add-On Congestion Control Provider")),
+
+            "IPv6" => DwordAtLeast(RegistryHive.LocalMachine,
+                @"SYSTEM\CurrentControlSet\Services\Tcpip6\Parameters",
+                "DisabledComponents", 0xFF),
+
+            "P2PDelivery" => DwordEquals(RegistryHive.LocalMachine,
+                @"SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization", "DODownloadMode", 0),
+
+            "Hotspot20" => DwordEquals(RegistryHive.LocalMachine,
+                @"SOFTWARE\Microsoft\WlanSvc\AnqpCache", "OsuRegistrationStatus", 0),
+
+            "NetBIOS" => AnySubKeyDwordEquals(
+                @"SYSTEM\CurrentControlSet\Services\NetBT\Parameters\Interfaces",
+                "NetbiosOptions", 2),
+
             _ => null
         };
     }
@@ -708,7 +739,11 @@ internal static class SystemStateDetector
         "CastToDevice", "VBS", "TaskbarToLeft", "SnapAssist", "Widgets",
         "Chat", "FilesCompactMode", "Stickers", "EdgeDiscoverBar",
         "EdgeTelemetry", "CoPilotAI", "WindowsRecall", "VisualStudioTelemetry",
-        "NvidiaTelemetry", "ChromeTelemetry", "FirefoxTelemetry", "WindowsAI"
+        "NvidiaTelemetry", "ChromeTelemetry", "FirefoxTelemetry", "WindowsAI",
+
+        // Network Page
+        "NetworkThrottling", "Nagle", "RSS", "ECN", "Congestion",
+        "IPv6", "P2PDelivery", "Hotspot20", "NetBIOS"
     ];
 
     // Registry helpers
@@ -828,6 +863,132 @@ internal static class SystemStateDetector
     private static bool DwordValueEquals(RegistryKey key, string valueName, int expected)
     {
         return key.GetValue(valueName) is int value && value == expected;
+    }
+
+    private static bool? DwordAtLeast(RegistryHive hive, string keyPath, string valueName, int minimum)
+    {
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(hive, RegView);
+            using var key = baseKey.OpenSubKey(keyPath, writable: false);
+            if (key == null) return null;
+
+            var val = key.GetValue(valueName);
+            if (val is int intVal) return (uint)intVal >= (uint)minimum;
+            return null;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static bool? AnySubKeyDwordEquals(string keyPath, string valueName, int expected)
+    {
+        try
+        {
+            using var baseKey = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine, RegView);
+            using var parentKey = baseKey.OpenSubKey(keyPath, writable: false);
+            if (parentKey == null) return null;
+
+            foreach (var subKeyName in parentKey.GetSubKeyNames())
+            {
+                using var subKey = parentKey.OpenSubKey(subKeyName, writable: false);
+                if (subKey == null) continue;
+                if (subKey.GetValue(valueName) is int value && value == expected) return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private static string RunNetsh(string arguments)
+    {
+        try
+        {
+            using var process = new System.Diagnostics.Process
+            {
+                StartInfo = new System.Diagnostics.ProcessStartInfo
+                {
+                    FileName = "netsh.exe",
+                    Arguments = arguments,
+                    UseShellExecute = false,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    CreateNoWindow = true
+                }
+            };
+
+            if (!process.Start())
+            {
+                throw new InvalidOperationException("Failed to start netsh.");
+            }
+
+            var outputTask = process.StandardOutput.ReadToEndAsync();
+            var errorTask = process.StandardError.ReadToEndAsync();
+
+            if (!process.WaitForExit(30_000))
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) { _ = LogHelper.LogWarning($"Could not terminate timed-out netsh process: {ex.Message}"); }
+
+                if (!process.WaitForExit(5_000))
+                {
+                    _ = LogHelper.LogWarning($"Timed-out netsh process did not exit after termination was requested.");
+                    return string.Empty;
+                }
+
+                _ = LogHelper.LogWarning($"Timed out running netsh {arguments}.");
+                return string.Empty;
+            }
+
+            var output = outputTask.GetAwaiter().GetResult();
+            var error = errorTask.GetAwaiter().GetResult();
+            if (process.ExitCode != 0)
+            {
+                _ = LogHelper.LogWarning($"netsh {arguments} exited with code {process.ExitCode}: {error.Trim()}");
+                return string.Empty;
+            }
+
+            return output.Trim();
+        }
+        catch (Exception ex)
+        {
+            _ = LogHelper.LogError($"Error running netsh {arguments}: {ex.Message}");
+            return string.Empty;
+        }
+    }
+
+    private static bool? NetshBoolEquals(string arguments, string label, string expectedValue)
+    {
+        var output = RunNetsh(arguments);
+        if (string.IsNullOrEmpty(output)) return null;
+
+        foreach (var line in output.Split('\n'))
+        {
+            if (line.Contains(label, StringComparison.OrdinalIgnoreCase))
+            {
+                var parts = line.Split(':');
+                if (parts.Length >= 2)
+                    return parts[1].Trim().StartsWith(expectedValue, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+        return null;
+    }
+
+    private static bool? AnyNetshStringEquals(string expectedValue, params (string Arguments, string Label)[] checks)
+    {
+        bool? result = null;
+        foreach (var (arguments, label) in checks)
+        {
+            var match = NetshBoolEquals(arguments, label, expectedValue);
+            if (match == true) return true;
+            if (match == false) result = false;
+        }
+        return result;
     }
 
     private static bool? ServiceDisabled(string serviceName)
