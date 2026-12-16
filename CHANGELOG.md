@@ -9,6 +9,7 @@ All notable changes to this branch will be documented in this file.
 - Classified Telemetry Services and Compatibility Assistant changes as `Caution` and excluded them from automatic presets.
 - Captured and restored the original startup and running states of affected services when toggles are reversed or rolled back.
 - Fixed Windows update detection running after the shell's one-time startup prompt check, which prevented the re-apply prompt from appearing.
+- Fixed Deep Clean restoring selected services to their original running or stopped states.
 
 
 ## 1.8.0 - Released

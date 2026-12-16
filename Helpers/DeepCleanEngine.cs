@@ -1,5 +1,6 @@
 ﻿using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.ServiceProcess;
 
 namespace RyTuneX.Helpers;
 
@@ -35,6 +36,7 @@ public class CleanupCategory
 // Engine for scanning and cleaning system junk across categorized targets
 internal static class DeepCleanEngine
 {
+    private static readonly TimeSpan ServiceStatusTimeout = TimeSpan.FromSeconds(15);
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
     private static extern int SHQueryRecycleBin(string? pszRootPath, ref SHQUERYRBINFO pSHQueryRBInfo);
 
@@ -300,18 +302,22 @@ internal static class DeepCleanEngine
     {
         _ = LogHelper.Log($"DeepClean: starting with {categories.Count} categories");
         long totalCleaned = 0;
+        var allServices = categories
+            .SelectMany(c => c.ServicesToStop)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        var originalServiceStates = CaptureServiceStates(allServices);
 
         try
         {
-            // Collect all unique services to stop across selected categories
-            var allServices = categories
-                .SelectMany(c => c.ServicesToStop)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
-            // Stop all required services upfront
+            // Stop only services that were running before cleanup.
             foreach (var service in allServices)
             {
+                if (originalServiceStates[service] != ServiceControllerStatus.Running)
+                {
+                    continue;
+                }
+
                 _ = LogHelper.Log($"DeepClean: stopping service {service}");
                 await OptimizationOptions.StartInCmd($"net stop {service} /y").ConfigureAwait(false);
             }
@@ -341,13 +347,6 @@ internal static class DeepCleanEngine
                 totalCleaned += await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
             }
 
-            // Restart all services
-            foreach (var service in allServices)
-            {
-                _ = LogHelper.Log($"DeepClean: restarting service {service}");
-                await OptimizationOptions.StartInCmd($"net start {service}").ConfigureAwait(false);
-            }
-
             _ = LogHelper.Log($"DeepClean: completed successfully, cleaned {FormatBytes(totalCleaned)}");
             return (true, totalCleaned);
         }
@@ -355,21 +354,82 @@ internal static class DeepCleanEngine
         {
             _ = LogHelper.LogError($"DeepClean error: {ex.Message}");
 
-            // Safety: ensure Explorer is running
-            if (Process.GetProcessesByName("explorer").Length == 0)
-            {
-                await OptimizationOptions.StartInCmd("start %SystemRoot%\\explorer.exe").ConfigureAwait(false);
-            }
-
-            // Attempt to restart all services from selected categories
-            var allServices = categories.SelectMany(c => c.ServicesToStop).Distinct(StringComparer.OrdinalIgnoreCase);
-            foreach (var service in allServices)
-            {
-                try { await OptimizationOptions.StartInCmd($"net start {service}").ConfigureAwait(false); } catch { }
-            }
-
             return (false, totalCleaned);
         }
+        finally
+        {
+            // Safety: ensure Explorer is running even when a cleanup step fails.
+            try
+            {
+                if (Process.GetProcessesByName("explorer").Length == 0)
+                {
+                    await OptimizationOptions.StartInCmd("start %SystemRoot%\\explorer.exe").ConfigureAwait(false);
+                }
+            }
+            catch (Exception ex)
+            {
+                _ = LogHelper.LogWarning($"DeepClean: could not ensure Explorer is running: {ex.Message}");
+            }
+
+            await RestoreServiceStatesAsync(originalServiceStates).ConfigureAwait(false);
+        }
+    }
+
+    private static Dictionary<string, ServiceControllerStatus?> CaptureServiceStates(IEnumerable<string> serviceNames)
+    {
+        var states = new Dictionary<string, ServiceControllerStatus?>(StringComparer.OrdinalIgnoreCase);
+        foreach (var serviceName in serviceNames)
+        {
+            try
+            {
+                using var controller = new ServiceController(serviceName);
+                states[serviceName] = controller.Status;
+            }
+            catch (Exception ex)
+            {
+                states[serviceName] = null;
+                _ = LogHelper.LogWarning($"DeepClean: could not capture state for service '{serviceName}': {ex.Message}");
+            }
+        }
+
+        return states;
+    }
+
+    private static async Task RestoreServiceStatesAsync(Dictionary<string, ServiceControllerStatus?> originalStates)
+    {
+        await Task.Run(() =>
+        {
+            foreach (var (serviceName, originalState) in originalStates)
+            {
+                if (originalState is not (ServiceControllerStatus.Running or ServiceControllerStatus.Stopped))
+                {
+                    continue;
+                }
+
+                try
+                {
+                    using var controller = new ServiceController(serviceName);
+                    controller.Refresh();
+
+                    if (originalState == ServiceControllerStatus.Running && controller.Status == ServiceControllerStatus.Stopped)
+                    {
+                        _ = LogHelper.Log($"DeepClean: restoring running state for service {serviceName}");
+                        controller.Start();
+                        controller.WaitForStatus(ServiceControllerStatus.Running, ServiceStatusTimeout);
+                    }
+                    else if (originalState == ServiceControllerStatus.Stopped && controller.Status == ServiceControllerStatus.Running)
+                    {
+                        _ = LogHelper.Log($"DeepClean: restoring stopped state for service {serviceName}");
+                        controller.Stop();
+                        controller.WaitForStatus(ServiceControllerStatus.Stopped, ServiceStatusTimeout);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    _ = LogHelper.LogWarning($"DeepClean: could not restore state for service '{serviceName}': {ex.Message}");
+                }
+            }
+        }).ConfigureAwait(false);
     }
 
     // Cleans a single category: deletes directories then runs commands
