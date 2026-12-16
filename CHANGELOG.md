@@ -10,6 +10,7 @@ All notable changes to this branch will be documented in this file.
 - Captured and restored the original startup and running states of affected services when toggles are reversed or rolled back.
 - Fixed Windows update detection running after the shell's one-time startup prompt check, which prevented the re-apply prompt from appearing.
 - Fixed Deep Clean restoring selected services to their original running or stopped states.
+- Limited browser cleanup to known cache directories; it no longer removes browser Service Worker or Edge WebView profile data.
 
 
 ## 1.8.0 - Released

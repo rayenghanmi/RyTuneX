@@ -128,15 +128,6 @@ internal static class DeepCleanEngine
             NameKey = "DeepClean_Cat_BrowserCache",
             DescriptionKey = "DeepClean_Cat_BrowserCache_Desc",
             Glyph = "\uE774",
-            DirectoryPaths =
-            [
-                "%localappdata%\\Microsoft\\EdgeWebView"
-            ],
-            CleanCommands =
-            [
-                "PowerShell.exe -NoProfile -Command \"& { Get-ChildItem -Path \\\"$env:LOCALAPPDATA\\Google\\Chrome\\User Data\\\", \\\"$env:LOCALAPPDATA\\Microsoft\\Edge\\User Data\\\", \\\"$env:LOCALAPPDATA\\BraveSoftware\\Brave-Browser\\User Data\\\" -Recurse -Include 'Cache','Code Cache','GPUCache','ShaderCache','Service Worker' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }\"",
-                "PowerShell.exe -NoProfile -Command \"& { Get-ChildItem -Path \\\"$env:APPDATA\\Mozilla\\Firefox\\Profiles\\\", \\\"$env:LOCALAPPDATA\\Mozilla\\Firefox\\Profiles\\\" -Recurse -Include 'cache2' -ErrorAction SilentlyContinue | Remove-Item -Recurse -Force -ErrorAction SilentlyContinue }\""
-            ]
         },
         new()
         {
@@ -438,6 +429,11 @@ internal static class DeepCleanEngine
         _ = LogHelper.Log($"DeepClean: cleaning category '{category.Id}'");
         long cleaned = 0;
 
+        if (category.Id == "browser")
+        {
+            return CleanBrowserCaches();
+        }
+
         // Delete directories
         foreach (var rawPath in category.DirectoryPaths)
         {
@@ -521,11 +517,38 @@ internal static class DeepCleanEngine
     // Scans browser cache directories across Chrome, Edge, Brave, and Firefox
     private static long ScanBrowserCaches()
     {
-        long total = 0;
-        var cacheNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        return GetBrowserCacheDirectories().Sum(GetDirectorySize);
+    }
+
+    private static long CleanBrowserCaches()
+    {
+        long cleaned = 0;
+        foreach (var cachePath in GetBrowserCacheDirectories())
         {
-            "Cache", "Code Cache", "GPUCache", "ShaderCache", "Service Worker"
-        };
+            try
+            {
+                if (!Directory.Exists(cachePath))
+                {
+                    continue;
+                }
+
+                var size = GetDirectorySize(cachePath);
+                Directory.Delete(cachePath, recursive: true);
+                cleaned += size;
+            }
+            catch (Exception ex)
+            {
+                _ = LogHelper.LogWarning($"DeepClean: could not delete browser cache '{cachePath}': {ex.Message}");
+            }
+        }
+
+        return cleaned;
+    }
+
+    private static List<string> GetBrowserCacheDirectories()
+    {
+        var cacheDirectories = new List<string>();
+        string[] cacheNames = ["Cache", "Code Cache", "GPUCache", "ShaderCache"];
 
         // Chromium-based browsers
         var chromiumUserDataPaths = new[]
@@ -538,21 +561,27 @@ internal static class DeepCleanEngine
         foreach (var userDataPath in chromiumUserDataPaths)
         {
             if (!Directory.Exists(userDataPath)) continue;
+            string[] profileDirectories;
             try
             {
-                foreach (var profileDir in Directory.GetDirectories(userDataPath))
+                profileDirectories = Directory.GetDirectories(userDataPath);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var profileDir in profileDirectories)
+            {
+                foreach (var cacheName in cacheNames)
                 {
-                    foreach (var cacheName in cacheNames)
+                    var cachePath = Path.Combine(profileDir, cacheName);
+                    if (Directory.Exists(cachePath))
                     {
-                        var cachePath = Path.Combine(profileDir, cacheName);
-                        if (Directory.Exists(cachePath))
-                        {
-                            total += GetDirectorySize(cachePath);
-                        }
+                        cacheDirectories.Add(cachePath);
                     }
                 }
             }
-            catch { }
         }
 
         // Firefox
@@ -565,21 +594,27 @@ internal static class DeepCleanEngine
         foreach (var profilesPath in firefoxPaths)
         {
             if (!Directory.Exists(profilesPath)) continue;
+            string[] profileDirectories;
             try
             {
-                foreach (var profileDir in Directory.GetDirectories(profilesPath))
+                profileDirectories = Directory.GetDirectories(profilesPath);
+            }
+            catch
+            {
+                continue;
+            }
+
+            foreach (var profileDir in profileDirectories)
+            {
+                var cache2Path = Path.Combine(profileDir, "cache2");
+                if (Directory.Exists(cache2Path))
                 {
-                    var cache2Path = Path.Combine(profileDir, "cache2");
-                    if (Directory.Exists(cache2Path))
-                    {
-                        total += GetDirectorySize(cache2Path);
-                    }
+                    cacheDirectories.Add(cache2Path);
                 }
             }
-            catch { }
         }
 
-        return total;
+        return cacheDirectories;
     }
 
     // Scans Explorer-specific cache files (icon cache, thumbnail cache, recent items)
