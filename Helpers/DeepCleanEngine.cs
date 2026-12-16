@@ -288,7 +288,7 @@ internal static class DeepCleanEngine
     }
 
     // Cleans all provided categories, handling service and Explorer lifecycle
-    public static async Task<(bool Success, long BytesCleaned)> CleanCategoriesAsync(List<CleanupCategory> categories)
+    public static async Task<(bool Success, long BytesCleaned)> CleanCategoriesAsync(List<CleanupCategory> categories, CancellationToken cancellationToken = default)
     {
         _ = LogHelper.Log($"DeepClean: starting with {categories.Count} categories");
         long totalCleaned = 0;
@@ -299,12 +299,15 @@ internal static class DeepCleanEngine
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var originalServiceStates = CaptureServiceStates(allServices);
+        using var operation = OperationCancellationManager.BeginOperation(cancellationToken);
+        cancellationToken = operation.Token;
 
         try
         {
             // Stop only services that were running before cleanup.
             foreach (var service in allServices)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (originalServiceStates[service] != ServiceControllerStatus.Running)
                 {
                     continue;
@@ -337,7 +340,8 @@ internal static class DeepCleanEngine
 
                 foreach (var cat in explorerCategories)
                 {
-                    var result = await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var result = await CleanSingleCategoryAsync(cat, cancellationToken).ConfigureAwait(false);
                     totalCleaned += result.BytesCleaned;
                     succeeded &= result.Success;
                 }
@@ -346,7 +350,8 @@ internal static class DeepCleanEngine
             // Process remaining categories
             foreach (var cat in normalCategories)
             {
-                var result = await CleanSingleCategoryAsync(cat).ConfigureAwait(false);
+                cancellationToken.ThrowIfCancellationRequested();
+                var result = await CleanSingleCategoryAsync(cat, cancellationToken).ConfigureAwait(false);
                 totalCleaned += result.BytesCleaned;
                 succeeded &= result.Success;
             }
@@ -449,7 +454,7 @@ internal static class DeepCleanEngine
     }
 
     // Cleans a single category: deletes directories then runs commands
-    private static async Task<(bool Success, long BytesCleaned)> CleanSingleCategoryAsync(CleanupCategory category)
+    private static async Task<(bool Success, long BytesCleaned)> CleanSingleCategoryAsync(CleanupCategory category, CancellationToken cancellationToken)
     {
         _ = LogHelper.Log($"DeepClean: cleaning category '{category.Id}'");
         long cleaned = 0;
@@ -464,6 +469,7 @@ internal static class DeepCleanEngine
         // Delete directories
         foreach (var rawPath in category.DirectoryPaths)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var path = Environment.ExpandEnvironmentVariables(rawPath);
             try
             {
@@ -484,14 +490,19 @@ internal static class DeepCleanEngine
         // Run shell commands
         foreach (var cmd in category.CleanCommands)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             try
             {
-                var exitCode = await OptimizationOptions.StartInCmd(cmd).ConfigureAwait(false);
+                var exitCode = await OptimizationOptions.StartInCmd(cmd, cancellationToken).ConfigureAwait(false);
                 if (exitCode != 0)
                 {
                     succeeded = false;
                     _ = LogHelper.LogWarning($"DeepClean: command returned exit code {exitCode}: {cmd}");
                 }
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
             }
             catch (Exception ex)
             {

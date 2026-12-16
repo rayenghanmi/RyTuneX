@@ -708,6 +708,8 @@ internal partial class OptimizationOptions
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)
     {
+        using var registeredOperation = OperationCancellationManager.BeginOperation(cancellationToken);
+        cancellationToken = registeredOperation.Token;
         if (!process.Start())
         {
             throw new InvalidOperationException($"Failed to start {operation}.");
@@ -840,8 +842,10 @@ internal partial class OptimizationOptions
         return result.StandardOutput.Trim();
     }
 
-    public static async Task RevertAllChanges()
+    public static async Task RevertAllChanges(CancellationToken cancellationToken = default)
     {
+        using var operation = OperationCancellationManager.BeginOperation(cancellationToken);
+        cancellationToken = operation.Token;
         try
         {
             // Get all toggle switches that have been applied (saved state == 1)
@@ -857,6 +861,7 @@ internal partial class OptimizationOptions
 
                 foreach (var valueName in valueNames)
                 {
+                    cancellationToken.ThrowIfCancellationRequested();
                     try
                     {
                         // Handle Windows Updates mode separately
@@ -873,12 +878,13 @@ internal partial class OptimizationOptions
                         var savedState = rytunexKey.GetValue(valueName);
                         if (savedState is int state && state == 1)
                         {
-                            await ExecuteToggleActionAsync(valueName, false, CancellationToken.None).ConfigureAwait(false);
+                            await ExecuteToggleActionAsync(valueName, false, cancellationToken).ConfigureAwait(false);
                             await ItemRollbackService.RestoreServiceStatesAsync(valueName).ConfigureAwait(false);
                         }
                     }
                     catch (Exception itemEx)
                     {
+                        if (itemEx is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
                         // Log individual toggle revert failure but continue with remaining items
                         _ = LogHelper.LogError($"RevertAllChanges: Failed to revert '{valueName}': {itemEx.Message}");
                     }
@@ -887,6 +893,7 @@ internal partial class OptimizationOptions
         }
         catch (Exception ex)
         {
+            if (ex is OperationCanceledException && cancellationToken.IsCancellationRequested) throw;
             _ = LogHelper.LogError($"RevertAllChanges: {ex.Message}\n Stack Trace: {ex.StackTrace}");
         }
     }
@@ -1021,6 +1028,8 @@ internal partial class OptimizationOptions
             }
         }
 
+        object? previousState = null;
+        var hadPreviousState = false;
         // Save the state to RyTuneX registry first (64-bit registry with 32-bit app)
         try
         {
@@ -1029,20 +1038,52 @@ internal partial class OptimizationOptions
                     ? RegistryView.Registry64
                     : RegistryView.Default).CreateSubKey(RegistryBaseKey);
 
-            key?.SetValue((string)toggleSwitch.Tag, toggleSwitch.IsOn ? 1 : 0, RegistryValueKind.DWord);
+            if (key == null) throw new InvalidOperationException("Could not open RyTuneX optimization settings.");
+            previousState = key.GetValue(tag);
+            hadPreviousState = key.GetValueNames().Contains(tag, StringComparer.OrdinalIgnoreCase);
+            key.SetValue(tag, isOn ? 1 : 0, RegistryValueKind.DWord);
         }
         catch (Exception ex)
         {
             _ = LogHelper.LogError($"Error saving registry state: {ex.Message}");
+            IntelligentOptimizationEngine.SetCachedState(tag, !isOn);
+            toggleSwitch.DispatcherQueue.TryEnqueue(() => IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, !isOn));
+            return;
         }
 
         // Enqueue the work so operations are serialized
         _toggleQueue.Enqueue(async ct =>
         {
-            await ExecuteToggleActionAsync(tag, isOn, ct).ConfigureAwait(false);
-            if (!isOn)
+            try
             {
-                await ItemRollbackService.RestoreServiceStatesAsync(tag).ConfigureAwait(false);
+                await ExecuteToggleActionAsync(tag, isOn, ct).ConfigureAwait(false);
+                if (!isOn)
+                    await ItemRollbackService.RestoreServiceStatesAsync(tag).ConfigureAwait(false);
+            }
+            catch
+            {
+                try
+                {
+                    using var key = RegistryKey.OpenBaseKey(RegistryHive.LocalMachine,
+                        Environment.Is64BitOperatingSystem && !Environment.Is64BitProcess
+                            ? RegistryView.Registry64
+                            : RegistryView.Default).CreateSubKey(RegistryBaseKey);
+                    if (key != null)
+                    {
+                        if (hadPreviousState) key.SetValue(tag, previousState!);
+                        else key.DeleteValue(tag, throwOnMissingValue: false);
+                    }
+                }
+                catch (Exception rollbackException)
+                {
+                    _ = LogHelper.LogError($"Failed to restore saved state for '{tag}': {rollbackException.Message}");
+                }
+
+                try { await ItemRollbackService.RestoreServiceStatesAsync(tag).ConfigureAwait(false); }
+                catch (Exception rollbackException) { _ = LogHelper.LogWarning($"Could not restore service states for '{tag}': {rollbackException.Message}"); }
+                IntelligentOptimizationEngine.SetCachedState(tag, !isOn);
+                toggleSwitch.DispatcherQueue.TryEnqueue(() => IntelligentCardEnhancer.SetToggleIsOnSilently(toggleSwitch, !isOn));
+                throw;
             }
         });
 

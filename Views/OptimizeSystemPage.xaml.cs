@@ -434,8 +434,11 @@ public sealed partial class OptimizeSystemPage : Page
                     "cmd.exe"
                     );
     });
-    private async Task<string> StartTaskAsync(string command, Encoding? encoding = null)
+    private async Task<string> StartTaskAsync(string command, Encoding? encoding = null, CancellationToken cancellationToken = default)
     {
+        using var operation = OperationCancellationManager.BeginOperation(cancellationToken);
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(operation.Token);
+        timeoutCts.CancelAfter(TimeSpan.FromMinutes(30));
         using var process = new Process
         {
             StartInfo = new ProcessStartInfo
@@ -449,15 +452,26 @@ public sealed partial class OptimizeSystemPage : Page
             }
         };
 
-        process.Start();
+        if (!process.Start()) throw new InvalidOperationException("Failed to start command process.");
 
-        // Read output asynchronously
-        var output = await process.StandardOutput.ReadToEndAsync();
-
-        // Wait for the process to exit asynchronously
-        await process.WaitForExitAsync();
-
-        return output;
+        var outputTask = process.StandardOutput.ReadToEndAsync();
+        try
+        {
+            await process.WaitForExitAsync(timeoutCts.Token);
+            var output = await outputTask;
+            if (process.ExitCode != 0)
+                throw new InvalidOperationException($"Command '{command}' failed with exit code {process.ExitCode}: {output}");
+            return output;
+        }
+        catch (OperationCanceledException)
+        {
+            if (!process.HasExited)
+            {
+                try { process.Kill(entireProcessTree: true); }
+                catch (Exception ex) { _ = LogHelper.LogWarning($"Could not terminate '{command}': {ex.Message}"); }
+            }
+            throw;
+        }
     }
 
     private async void CompressOSButton_Click(object sender, RoutedEventArgs e)

@@ -435,7 +435,8 @@ public sealed partial class SettingsPage : Page
                     InfoBarSeverity.Informational,
                     3000);
 
-                var appliedCount = await Task.Run(() => OptimizationOptions.ReapplyAllOptimizationsAsync());
+                using var operation = OperationCancellationManager.BeginOperation();
+                var appliedCount = await OptimizationOptions.ReapplyAllOptimizationsAsync(operation.Token);
 
                 string successMsg = string.Format("SystemUpdate_ReappliedSuccess".TryGetLocalized() ?? "Successfully re-applied {0} setting(s).", appliedCount);
 
@@ -534,7 +535,8 @@ public sealed partial class SettingsPage : Page
                 var dialogTask = currentDialog.ShowAsync();
 
                 // Execute the revert operation
-                await OptimizationOptions.RevertAllChanges();
+                using var operation = OperationCancellationManager.BeginOperation();
+                await OptimizationOptions.RevertAllChanges(operation.Token);
                 _ = LogHelper.Log("Reverted all changes.");
 
                 // Clear local settings if the checkbox is not checked

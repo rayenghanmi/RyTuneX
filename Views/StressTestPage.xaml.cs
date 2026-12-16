@@ -18,6 +18,7 @@ public sealed partial class StressTestPage : Page
 
     // Monitoring
     private CancellationTokenSource? _monitorCts;
+    private RegisteredOperation? _stressOperation;
 
     public StressTestPage()
     {
@@ -60,6 +61,7 @@ public sealed partial class StressTestPage : Page
     private void StressTestPage_Unloaded(object sender, RoutedEventArgs e)
     {
         StopMonitoring();
+        StopAllTests();
         _stressEngine.Dispose();
     }
 
@@ -360,6 +362,17 @@ public sealed partial class StressTestPage : Page
 
         var anyRunning = isCpu || isRam || isDisk || isGpu;
         var allRunning = isCpu && isRam && isDisk && isGpu;
+
+        if (anyRunning && _stressOperation == null)
+        {
+            _stressOperation = OperationCancellationManager.BeginOperation();
+            _stressOperation.Token.Register(StopAllTests);
+        }
+        else if (!anyRunning && _stressOperation != null)
+        {
+            _stressOperation.Dispose();
+            _stressOperation = null;
+        }
 
         StartAllButton.IsEnabled = !allRunning;
         StopAllButton.IsEnabled = anyRunning;

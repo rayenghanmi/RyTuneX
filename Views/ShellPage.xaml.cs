@@ -417,7 +417,8 @@ public sealed partial class ShellPage : Page
                     InfoBarSeverity.Informational,
                     3000);
 
-                var appliedCount = await Task.Run(() => OptimizationOptions.ReapplyAllOptimizationsAsync());
+                using var operation = OperationCancellationManager.BeginOperation();
+                var appliedCount = await OptimizationOptions.ReapplyAllOptimizationsAsync(operation.Token);
 
                 string successMsg = string.Format(
                     "SystemUpdate_ReappliedSuccess".TryGetLocalized() ?? "Successfully re-applied {0} setting(s).",

@@ -70,7 +70,7 @@ public sealed partial class MainWindow : WindowEx
         {
             // If an exit was already requested programmatically, allow the close to proceed.
             var exitRequested = Interlocked.CompareExchange(ref _exitRequested, 0, 0) == 1;
-            if (!exitRequested && (OptimizationOptions.HasPendingToggleOperations || OperationCancellationManager.Count > 0))
+            if (!exitRequested && (OptimizationOptions.HasPendingToggleOperations || OperationCancellationManager.Count > 0 || OperationCancellationManager.HasExplicitOperations))
             {
                 // Prevent immediate close
                 e.Cancel = true;
